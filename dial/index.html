@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#121316">
+<title>Speed Dial</title>
+<style>
+:root{--accent:#4f8cff;--ic:58px;--rad:24%}
+html[data-theme=dark]{--bg:#121316;--fg:#e8eaed;--muted:#9aa0a6;--card:#1d1f24;--field:#272a30;--line:#353840;--plate:#fff}
+html[data-theme=light]{--bg:#f3f4f6;--fg:#1d1f23;--muted:#5f6368;--card:#fff;--field:#eef0f3;--line:#d6d9de;--plate:#fff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--fg);font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;min-height:100vh}
+body.sheet-open{overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer}
+#bgl{position:fixed;inset:0;z-index:-1;background:center/cover no-repeat;display:none}
+#bgl::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,.28)}
+body.hasbg #bgl{display:block}
+body.hasbg .lb,body.hasbg #ebar span{color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.85)}
+body.hasbg .ib{color:#fff;filter:drop-shadow(0 1px 2px rgba(0,0,0,.7))}
+
+/* header */
+#top,#ebar{max-width:760px;margin:0 auto;display:flex;gap:6px;align-items:center;padding:max(5vh,14px) 12px 12px}
+#sf{flex:1;display:flex;min-width:0}
+#sf[hidden]{display:none}
+#top.nosearch{justify-content:flex-end}
+#q{flex:1;min-width:0;height:46px;border-radius:23px;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:0 18px;font:inherit;font-size:16px;outline:none}
+#q:focus{border-color:var(--accent)}
+.ib{width:42px;height:42px;flex:none;border-radius:50%;border:0;background:transparent;color:var(--muted);display:grid;place-items:center;padding:0}
+.ib svg{width:22px;height:22px}
+#ebar{display:none;position:sticky;top:0;z-index:5;background:var(--bg)}
+body.hasbg #ebar{background:transparent}
+#ebar span{flex:1;color:var(--muted);font-size:13.5px}
+body.editing #top{display:none}
+body.editing #ebar{display:flex}
+
+/* grid */
+main{max-width:760px;margin:0 auto;padding:6px 10px 48px}
+#grid{position:relative;display:grid;gap:14px 4px}
+.tile{position:relative;display:flex;flex-direction:column;align-items:center;gap:7px;padding:6px 2px;text-decoration:none;color:inherit;border:0;background:none;border-radius:14px;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;min-width:0}
+.ic{width:var(--ic);height:var(--ic);flex:none;border-radius:var(--rad);overflow:hidden;display:grid;place-items:center;background:var(--plate);box-shadow:0 1px 3px rgba(0,0,0,.28)}
+.ic.none{background:transparent;box-shadow:none}
+.ic img{width:100%;height:100%;object-fit:cover;display:block;-webkit-user-drag:none;pointer-events:none}
+.ic.fit img{width:62%;height:62%;object-fit:contain}
+.ic .tx{font-weight:600;font-size:calc(var(--ic) * .4);line-height:1;color:#fff;white-space:nowrap}
+.lb{font-size:12.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
+.nolabels #grid .lb{display:none}
+.del{display:none;position:absolute;top:0;left:calc(50% + var(--ic) / 2 - 14px);width:24px;height:24px;border-radius:50%;background:#5f6368;color:#fff;place-items:center;font-size:17px;line-height:1;box-shadow:0 1px 3px rgba(0,0,0,.4);z-index:2}
+body.editing .del{display:grid}
+.add{display:none}
+.add.show,body.editing .add{display:flex}
+.add .ic{background:transparent;border:2px dashed var(--muted);box-shadow:none;color:var(--muted);font-size:calc(var(--ic) * .5);font-weight:300}
+body.editing.anim #grid .tile:not(.add):not(.dragging) .ic{animation:wig .3s ease-in-out infinite alternate}
+body.editing.anim #grid .tile:nth-child(2n) .ic{animation-delay:-.15s}
+@keyframes wig{from{transform:rotate(-2.2deg)}to{transform:rotate(2.2deg)}}
+.tile.dragging{opacity:.2}
+#ghost{position:fixed;left:0;top:0;z-index:50;pointer-events:none;margin:0}
+#ghost .ic{box-shadow:0 8px 22px rgba(0,0,0,.45)}
+#ghost .del{display:none}
+body.dragmode{overflow-anchor:none}
+
+/* sheet */
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .2s;z-index:30}
+#sheet{position:fixed;left:0;right:0;bottom:0;max-width:560px;margin:0 auto;max-height:90vh;overflow:auto;overscroll-behavior:contain;background:var(--card);color:var(--fg);border-radius:18px 18px 0 0;padding:16px 16px calc(18px + env(safe-area-inset-bottom));transform:translateY(105%);visibility:hidden;transition:transform .22s ease,visibility 0s .22s;z-index:31}
+body.sheet-open #scrim{opacity:1;pointer-events:auto}
+body.sheet-open #sheet{transform:none;visibility:visible;transition:transform .22s ease}
+body:not(.anim) #sheet,body:not(.anim) #scrim{transition:none}
+.sh-t{font-size:17px;font-weight:600;margin:0 0 6px}
+.sec{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:20px 0 8px}
+.fl{display:block;margin:10px 0}
+.fl>span{display:block;font-size:12.5px;color:var(--muted);margin-bottom:4px}
+.inp,select.inp{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--fg);font:inherit;font-size:16px;outline:none}
+.inp:focus{border-color:var(--accent)}
+.seg{display:flex;background:var(--field);border-radius:10px;padding:3px;gap:3px}
+.seg button{flex:1;border:0;background:none;padding:8px 4px;border-radius:8px;font-size:14px;min-width:0}
+.seg button.on{background:var(--accent);color:#fff}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0}
+.row>span:first-child{flex:none}
+.row .seg{flex:1;max-width:300px}
+.sw{display:flex;flex-wrap:wrap;gap:9px;align-items:center}
+.sw button,.sw label{width:32px;height:32px;border-radius:50%;border:1px solid var(--line);padding:0;position:relative;display:grid;place-items:center;font-size:11px}
+.sw button.on,.sw label.on{outline:2px solid var(--accent);outline-offset:2px}
+.sw input[type=color]{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.sw .auto{background:conic-gradient(#e53935,#fbc02d,#43a047,#1e88e5,#8e24aa,#e53935)}
+.sw .none{background:repeating-conic-gradient(#999 0 25%,#ddd 0 50%) 0 0/10px 10px}
+.sw .cust{background:var(--field);font-size:16px}
+.btn{border:1px solid var(--line);background:var(--field);border-radius:10px;padding:10px 14px;font-size:14.5px}
+.btn.pri{background:var(--accent);border-color:transparent;color:#fff;font-weight:600}
+.btn.danger{color:#e5533d}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.acts{display:flex;gap:8px;margin-top:22px;align-items:center}
+.acts .sp{flex:1}
+.hint{font-size:13px;color:var(--muted);margin:6px 0}
+.tgi{position:absolute;opacity:0;pointer-events:none}
+.tg{flex:none;width:44px;height:26px;border-radius:13px;background:var(--line);position:relative;transition:background .15s}
+.tg::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .15s}
+.tgi:checked+.tg{background:var(--accent)}
+.tgi:checked+.tg::after{left:21px}
+.tgi:focus-visible+.tg{outline:2px solid var(--accent);outline-offset:2px}
+label.row{cursor:pointer}
+.pv{display:flex;justify-content:center;margin:4px 0 6px}
+.pv .tile{width:110px}
+.cands{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:8px}
+.cand{border:2px solid transparent;border-radius:12px;background:none;padding:8px 2px 6px;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:11px;color:var(--muted)}
+.cand .ic{--ic:46px}
+.cand.on{border-color:var(--accent);color:var(--fg)}
+.foot{margin-top:24px;text-align:center;font-size:12px;color:var(--muted)}
+
+#toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translate(-50%,calc(100% + 40px));visibility:hidden;background:#2b2e34;color:#fff;border-radius:12px;padding:10px 12px 10px 16px;display:flex;gap:12px;align-items:center;max-width:calc(100vw - 24px);box-shadow:0 6px 20px rgba(0,0,0,.35);z-index:40;transition:transform .2s,visibility 0s .2s;font-size:14px}
+#toast.show{transform:translate(-50%,0);visibility:visible;transition:transform .2s}
+#toast button{border:0;background:none;color:#8ab4ff;font-weight:600;padding:4px 6px}
+</style>
+</head>
+<body class="anim">
+<div id="bgl"></div>
+<header id="top">
+  <form id="sf" role="search" autocomplete="off"><input id="q" type="search" enterkeyhint="go" placeholder="Search or type address" autocapitalize="off" spellcheck="false" aria-label="Search"></form>
+  <button id="bEdit" class="ib" type="button" aria-label="Edit tiles" title="Edit tiles"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+  <button id="bSet" class="ib" type="button" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
+</header>
+<div id="ebar"><span>Drag to move · tap to edit</span><button id="bAdd" class="btn" type="button">+ Add</button><button id="bDone" class="btn pri" type="button">Done</button></div>
+<main><div id="grid"></div></main>
+<div id="scrim"></div>
+<div id="sheet" role="dialog" aria-modal="true"></div>
+<div id="toast" role="status"></div>
+
+<script>
+(() => {
+'use strict';
+const VERSION = '1.0.0';
+const KEY = 'speeddial.v1';
+
+const $ = s => document.querySelector(s);
+const body = document.body, root = document.documentElement;
+const grid = $('#grid'), sheet = $('#sheet');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const clone = o => JSON.parse(JSON.stringify(o));
+
+const PALETTE = ['#e53935','#d81b60','#8e24aa','#5e35b1','#3949ab','#1e88e5','#0288d1','#00897b','#43a047','#689f38','#f4511e','#6d4c41','#546e7a'];
+const ACCENTS = ['#4f8cff','#00a884','#e5533d','#f59e0b','#a855f7','#ec4899','#14b8a6','#64748b'];
+const ENGINES = {
+  ddg: ['DuckDuckGo', 'https://duckduckgo.com/?q=%s'],
+  google: ['Google', 'https://www.google.com/search?q=%s'],
+  bing: ['Bing', 'https://www.bing.com/search?q=%s'],
+  startpage: ['Startpage', 'https://www.startpage.com/do/search?query=%s'],
+  brave: ['Brave', 'https://search.brave.com/search?q=%s'],
+  youtube: ['YouTube', 'https://www.youtube.com/results?search_query=%s'],
+  custom: ['Custom…', '']
+};
+const DEF_SETTINGS = {
+  theme: 'auto', accent: '#4f8cff', size: 'm', shape: 'rounded', cols: 0,
+  labels: true, anim: true, search: true, engine: 'ddg', customEngine: '',
+  newTab: false, longPress: 'move', bgType: 'none', bgColor: '#1b2a3a', bgImage: ''
+};
+const DEF_TILES = [
+  ['Aerial', 'https://desafimager.github.io/desafimager/'],
+  ['YouTube', 'https://m.youtube.com/'],
+  ['YT Music', 'https://music.youtube.com/'],
+  ['Spotify', 'https://open.spotify.com/'],
+  ['Facebook', 'https://m.facebook.com/'],
+  ['Instagram', 'https://www.instagram.com/'],
+  ['Gmail', 'https://mail.google.com/'],
+  ['GitHub', 'https://github.com/'],
+  ['Wikipedia', 'https://www.wikipedia.org/'],
+  ['Kan', 'https://www.kan.org.il/']
+];
+
+/* ---------- state ---------- */
+let S = null;
+function normalize(j) {
+  if (!j || !Array.isArray(j.tiles)) return null;
+  return {
+    tiles: j.tiles.filter(t => t && t.url).map(t => ({
+      id: String(t.id || uid()), title: String(t.title || ''), url: String(t.url),
+      icon: t.icon && typeof t.icon === 'object' ? t.icon : { type: 'auto' }
+    })),
+    settings: Object.assign({}, DEF_SETTINGS, j.settings || {})
+  };
+}
+function defaults() {
+  return { tiles: DEF_TILES.map(([title, url]) => ({ id: uid(), title, url, icon: { type: 'auto' } })), settings: Object.assign({}, DEF_SETTINGS) };
+}
+function load() { try { return normalize(JSON.parse(localStorage.getItem(KEY))); } catch (e) { return null; } }
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); return true; }
+  catch (e) { toast('Could not save: browser storage is full. Try smaller images.'); return false; }
+}
+async function fetchRepoDial() {
+  if (!/^https?:$/.test(location.protocol)) return null;
+  try {
+    const ac = 'AbortController' in window ? new AbortController() : null;
+    const t = setTimeout(() => ac && ac.abort(), 3000);
+    const r = await fetch('dial.json?' + Date.now(), { cache: 'no-store', signal: ac && ac.signal });
+    clearTimeout(t);
+    if (!r.ok) return null;
+    return normalize(await r.json());
+  } catch (e) { return null; }
+}
+
+/* ---------- helpers ---------- */
+function normUrl(u) {
+  u = String(u || '').trim();
+  if (!u) return '';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(u)) return u;
+  return 'https://' + u.replace(/^\/+/, '');
+}
+function urlObj(u) { try { return new URL(normUrl(u)); } catch (e) { return null; } }
+function hostOf(u) { const o = urlObj(u); return o && /^https?:$/.test(o.protocol) ? o.hostname.replace(/^www\./, '') : ''; }
+function prettyName(u) {
+  const h = hostOf(u); if (!h) return '';
+  let p = h.replace(/^(m|mobile|www)\./, '').split('.');
+  let n = p.length > 1 ? p[p.length - 2] : p[0];
+  if (p.length > 2 && /^(co|com|org|net|ac|gov|edu)$/.test(n)) n = p[p.length - 3];
+  return n.charAt(0).toUpperCase() + n.slice(1);
+}
+function hash(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
+function letterColor(t) { return PALETTE[hash(hostOf(t.url) || t.title || 'x') % PALETTE.length]; }
+function initial(t) { const s = (t.title || prettyName(t.url) || '?').trim(); return ([...s][0] || '?').toUpperCase(); }
+function animOn() { return S.settings.anim && !matchMedia('(prefers-reduced-motion: reduce)').matches; }
+
+function loadImg(src, cors, ms) {
+  return new Promise(res => {
+    const img = new Image();
+    let done = false;
+    const fin = v => { if (!done) { done = true; clearTimeout(t); res(v); } };
+    const t = setTimeout(() => fin(null), ms || 8000);
+    if (cors) img.crossOrigin = 'anonymous';
+    img.onload = () => fin(img.naturalWidth > 0 ? img : null);
+    img.onerror = () => fin(null);
+    img.referrerPolicy = 'no-referrer';
+    img.src = src;
+  });
+}
+function imgToData(img, max) {
+  try {
+    const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * s)), h = Math.max(1, Math.round(img.naturalHeight * s));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, w, h);
+    let d = c.toDataURL('image/webp', 0.9);
+    if (d.indexOf('data:image/webp') !== 0) d = c.toDataURL('image/png');
+    return d;
+  } catch (e) { return null; }   // tainted canvas (no CORS) -> keep the URL instead
+}
+async function cacheData(src, max) {
+  if (!/^https?:/i.test(src)) return null;
+  const img = await loadImg(src, true);
+  return img ? imgToData(img, max || 128) : null;
+}
+function fileToData(file, max, jpeg) {
+  return new Promise(res => {
+    const u = URL.createObjectURL(file);
+    loadImg(u, false, 20000).then(img => {
+      URL.revokeObjectURL(u);
+      if (!img) return res(null);
+      if (!jpeg) return res(imgToData(img, max));
+      try {
+        const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        res(c.toDataURL('image/jpeg', 0.82));
+      } catch (e) { res(null); }
+    });
+  });
+}
+function pickFile(accept) {
+  return new Promise(res => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = accept;
+    i.onchange = () => res(i.files && i.files[0] || null);
+    i.click();
+  });
+}
+
+/* site icon candidates */
+function candidateList(url) {
+  const o = urlObj(url); if (!o || !/^https?:$/.test(o.protocol)) return [];
+  const host = o.hostname, org = o.origin;
+  return [
+    { src: org + '/apple-touch-icon.png', label: 'Site', kind: 'touch' },
+    { src: org + '/apple-touch-icon-precomposed.png', label: 'Site', kind: 'touch' },
+    { src: 'https://www.google.com/s2/favicons?domain=' + encodeURIComponent(host) + '&sz=256', label: 'Google', kind: 'svc' },
+    { src: 'https://icons.duckduckgo.com/ip3/' + host + '.ico', label: 'DuckDuckGo', kind: 'svc' },
+    { src: org + '/favicon.ico', label: 'Favicon', kind: 'fav' }
+  ];
+}
+async function probeCandidates(url) {
+  const list = candidateList(url);
+  const res = await Promise.all(list.map(c => loadImg(c.src, false, 7000).then(img => img ? Object.assign({}, c, { w: img.naturalWidth, h: img.naturalHeight }) : null)));
+  return res.filter(Boolean).sort((a, b) => b.w - a.w);
+}
+function iconFromCandidate(c, prev) {
+  const ic = { type: 'img', site: true, src: c.src, fit: c.kind === 'touch' && c.w >= 100 ? 'fill' : 'fit' };
+  if (prev && prev.bg) ic.bg = prev.bg;
+  return ic;
+}
+
+/* ---------- rendering ---------- */
+function iconBg(t, ic) {
+  if (ic.bg === 'none') return 'transparent';
+  if (ic.bg && ic.bg !== 'auto') return ic.bg;
+  return ic.type === 'img' ? 'var(--plate)' : letterColor(t);
+}
+function iconHTML(t) {
+  const ic = t.icon || { type: 'auto' };
+  const cls = 'ic' + (ic.bg === 'none' ? ' none' : '') + (ic.type === 'img' && ic.fit === 'fit' ? ' fit' : '');
+  const style = 'background:' + esc(iconBg(t, ic));
+  if (ic.type === 'img' && (ic.data || ic.src)) {
+    return `<span class="${cls}" style="${style}"><img src="${esc(ic.data || ic.src)}" alt="" draggable="false" referrerpolicy="no-referrer" data-fb="${esc(initial(t))}"></span>`;
+  }
+  const txt = ic.type === 'text' && ic.text ? ic.text : initial(t);
+  const fg = ic.fg || '#fff';
+  const len = [...txt].length;
+  const fs = len > 2 ? ' style="font-size:calc(var(--ic) * .28)"' : len === 2 ? ' style="font-size:calc(var(--ic) * .34)"' : '';
+  return `<span class="${cls}" style="${style}"><span class="tx"${fs}><span style="color:${esc(fg)}">${esc(txt)}</span></span></span>`;
+}
+function tileHTML(t) {
+  const st = S.settings;
+  return `<a class="tile" href="${esc(normUrl(t.url))}" data-id="${esc(t.id)}" draggable="false"${st.newTab ? ' target="_blank" rel="noopener"' : ''}>` +
+    iconHTML(t) + `<span class="lb" dir="auto">${esc(t.title || prettyName(t.url))}</span>` +
+    `<span class="del" role="button" aria-label="Remove">×</span></a>`;
+}
+function render() {
+  applySettings();
+  grid.innerHTML = S.tiles.map(tileHTML).join('') +
+    `<button class="tile add${S.tiles.length ? '' : ' show'}" type="button"><span class="ic">+</span><span class="lb">Add</span></button>`;
+}
+function updateTileEl(t) {
+  const el = grid.querySelector(`.tile[data-id="${CSS.escape(t.id)}"]`);
+  if (!el) return;
+  const old = el.querySelector('.ic');
+  const tmp = document.createElement('div'); tmp.innerHTML = iconHTML(t);
+  old.replaceWith(tmp.firstChild);
+}
+// broken image -> letter
+document.addEventListener('error', e => {
+  const img = e.target;
+  if (!img || img.tagName !== 'IMG' || !img.dataset.fb) return;
+  const ic = img.parentNode;
+  ic.classList.remove('fit');
+  if (ic.style.background.indexOf('--plate') >= 0) ic.style.background = PALETTE[hash(img.dataset.fb) % PALETTE.length];
+  ic.innerHTML = `<span class="tx">${esc(img.dataset.fb)}</span>`;
+}, true);
+
+let mqDark = matchMedia('(prefers-color-scheme: light)');
+function applySettings() {
+  const st = S.settings;
+  const theme = st.theme === 'auto' ? (mqDark.matches ? 'light' : 'dark') : st.theme;
+  root.dataset.theme = theme;
+  root.style.setProperty('--accent', st.accent);
+  root.style.setProperty('--ic', ({ s: '48px', m: '58px', l: '70px' })[st.size] || '58px');
+  root.style.setProperty('--rad', ({ rounded: '24%', circle: '50%', square: '9%' })[st.shape] || '24%');
+  grid.style.gridTemplateColumns = st.cols ? `repeat(${st.cols}, minmax(0, 1fr))` : 'repeat(auto-fill, minmax(calc(var(--ic) + 22px), 1fr))';
+  body.classList.toggle('nolabels', !st.labels);
+  body.classList.toggle('anim', animOn());
+  $('#sf').hidden = !st.search;
+  $('#top').classList.toggle('nosearch', !st.search);
+  const eng = ENGINES[st.engine] || ENGINES.ddg;
+  $('#q').placeholder = st.engine === 'custom' ? 'Search or address' : 'Search ' + eng[0];
+  const bgl = $('#bgl');
+  let bgc = '';
+  body.classList.toggle('hasbg', st.bgType === 'image' && !!st.bgImage);
+  if (st.bgType === 'image' && st.bgImage) bgl.style.backgroundImage = 'url("' + st.bgImage.replace(/"/g, '%22') + '")';
+  else bgl.style.backgroundImage = '';
+  if (st.bgType === 'color') bgc = st.bgColor;
+  body.style.background = bgc;
+  $('#ebar').style.background = bgc || '';
+  document.querySelector('meta[name=theme-color]').content = bgc || (theme === 'light' ? '#f3f4f6' : '#121316');
+}
+
+/* ---------- auto icons (resolved in the background) ---------- */
+let resolving = false;
+async function resolveAutos() {
+  if (resolving) return; resolving = true;
+  try {
+    for (const t of S.tiles.slice()) {
+      if (!t.icon || t.icon.type !== 'auto') continue;
+      const c = await probeCandidates(t.url);
+      if (!t.icon || t.icon.type !== 'auto' || !S.tiles.includes(t)) continue;
+      if (!c.length) continue;               // offline? try again next time
+      if (c[0].w < 32) { t.icon = { type: 'text', auto: true }; }
+      else {
+        const ic = iconFromCandidate(c[0], t.icon);
+        ic.data = await cacheData(ic.src);
+        if (!ic.data) delete ic.data;
+        t.icon = ic;
+      }
+      save(); updateTileEl(t);
+    }
+  } finally { resolving = false; }
+}
+
+/* ---------- layers & back button ---------- */
+const layers = [];
+function pushLayer(close) { layers.push(close); history.pushState({ sd: layers.length }, ''); }
+let afterPop = null;
+function popLayer(then) {
+  if (!layers.length) { if (typeof then === 'function') then(); return; }
+  afterPop = typeof then === 'function' ? then : null;
+  history.back();
+}
+addEventListener('popstate', () => {
+  const c = layers.pop(); if (c) c();
+  if (afterPop) { const f = afterPop; afterPop = null; f(); }
+});
+addEventListener('keydown', e => { if (e.key === 'Escape' && layers.length) popLayer(); });
+
+function openSheet(html, onClose) {
+  sheet.innerHTML = html; sheet.scrollTop = 0;
+  body.classList.add('sheet-open');
+  pushLayer(() => { body.classList.remove('sheet-open'); if (onClose) onClose(); });
+}
+$('#scrim').addEventListener('click', () => popLayer());
+
+/* ---------- toast ---------- */
+let toastT;
+function toast(msg, action, fn) {
+  const el = $('#toast');
+  el.innerHTML = `<span>${esc(msg)}</span>` + (action ? `<button type="button">${esc(action)}</button>` : '');
+  if (action) el.querySelector('button').onclick = () => { el.classList.remove('show'); fn(); };
+  el.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), action ? 6000 : 3500);
+}
+
+/* ---------- edit mode ---------- */
+const editing = () => body.classList.contains('editing');
+function enterEdit() {
+  if (editing()) return;
+  body.classList.add('editing');
+  pushLayer(() => body.classList.remove('editing'));
+}
+$('#bEdit').onclick = enterEdit;
+$('#bDone').onclick = () => popLayer();
+$('#bAdd').onclick = () => openEditor(null);
+
+function removeTile(id) {
+  const i = S.tiles.findIndex(t => t.id === id); if (i < 0) return;
+  const [t] = S.tiles.splice(i, 1);
+  save(); render();
+  toast(`Removed “${t.title || prettyName(t.url)}”`, 'Undo', () => { S.tiles.splice(Math.min(i, S.tiles.length), 0, t); save(); render(); });
+}
+
+/* ---------- drag to rearrange ---------- */
+let drag = null, press = null, holdT = null, suppressUntil = 0;
+function tileEls() { return [...grid.querySelectorAll('.tile[data-id]')]; }
+function startDrag(tile, x, y) {
+  const r = tile.getBoundingClientRect();
+  const g = tile.cloneNode(true);
+  g.id = 'ghost'; g.removeAttribute('data-id'); g.removeAttribute('href');
+  g.style.width = r.width + 'px'; g.style.height = r.height + 'px';
+  body.appendChild(g);
+  drag = { tile, ghost: g, dx: x - r.left, dy: y - r.top, x, y, lastSwap: 0 };
+  tile.classList.add('dragging'); body.classList.add('dragmode');
+  moveDrag(x, y);
+  requestAnimationFrame(autoScroll);
+}
+function flip(fn) {
+  if (!animOn()) return fn();
+  const els = tileEls(), before = new Map(els.map(el => [el, [el.offsetLeft, el.offsetTop]]));
+  fn();
+  for (const el of els) {
+    const b = before.get(el), dx = b[0] - el.offsetLeft, dy = b[1] - el.offsetTop;
+    if (!dx && !dy) continue;
+    el.style.transition = 'none'; el.style.transform = `translate(${dx}px,${dy}px)`;
+    el.offsetWidth; // reflow
+    el.style.transition = 'transform .18s ease'; el.style.transform = '';
+  }
+}
+function moveDrag(x, y) {
+  drag.x = x; drag.y = y;
+  drag.ghost.style.transform = `translate(${x - drag.dx}px,${y - drag.dy}px) scale(1.08)`;
+  const gr = grid.getBoundingClientRect(), gx = x - gr.left, gy = y - gr.top;
+  const els = tileEls();
+  let target = null;
+  for (const el of els) {
+    if (gx >= el.offsetLeft && gx <= el.offsetLeft + el.offsetWidth && gy >= el.offsetTop && gy <= el.offsetTop + el.offsetHeight) { target = el; break; }
+  }
+  if (!target || target === drag.tile) return;
+  const from = els.indexOf(drag.tile), to = els.indexOf(target);
+  flip(() => { if (from < to) target.after(drag.tile); else target.before(drag.tile); });
+}
+function autoScroll() {
+  if (!drag) return;
+  const edge = 70, y = drag.y, h = innerHeight;
+  let v = 0;
+  if (y < edge) v = -Math.ceil((edge - y) / 6); else if (y > h - edge) v = Math.ceil((y - (h - edge)) / 6);
+  if (v) { const before = scrollY; scrollBy(0, v); if (scrollY !== before) moveDrag(drag.x, drag.y); }
+  requestAnimationFrame(autoScroll);
+}
+function endDrag() {
+  const { tile, ghost } = drag; drag = null;
+  ghost.remove(); tile.classList.remove('dragging'); body.classList.remove('dragmode');
+  const order = tileEls().map(el => el.dataset.id);
+  const map = new Map(S.tiles.map(t => [t.id, t]));
+  const next = order.map(id => map.get(id)).filter(Boolean);
+  if (next.length === S.tiles.length && next.some((t, i) => t !== S.tiles[i])) { S.tiles = next; save(); }
+  suppressUntil = Date.now() + 450;
+}
+function cancelPress() { clearTimeout(holdT); holdT = null; press = null; }
+
+// touch: hold briefly, then drag (long hold outside edit mode enters edit mode)
+function onTouchMove(e) {
+  const t = e.touches[0];
+  if (drag) { e.preventDefault(); moveDrag(t.clientX, t.clientY); return; }
+  if (press && Math.hypot(t.clientX - press.x, t.clientY - press.y) > 10) cancelPress();
+}
+function onTouchEnd() {
+  cancelPress();
+  if (drag) endDrag();
+  document.removeEventListener('touchmove', onTouchMove);
+  document.removeEventListener('touchend', onTouchEnd);
+  document.removeEventListener('touchcancel', onTouchEnd);
+}
+grid.addEventListener('touchstart', e => {
+  if (e.touches.length > 1) { cancelPress(); return; }
+  const tile = e.target.closest('.tile[data-id]');
+  if (!tile || e.target.closest('.del')) return;
+  const ed = editing();
+  if (!ed && S.settings.longPress !== 'move') return;
+  const t = e.touches[0];
+  press = { tile, x: t.clientX, y: t.clientY, touch: true };
+  document.addEventListener('touchmove', onTouchMove, { passive: false });
+  document.addEventListener('touchend', onTouchEnd);
+  document.addEventListener('touchcancel', onTouchEnd);
+  holdT = setTimeout(() => {
+    if (!press) return;
+    if (!editing()) enterEdit();
+    if (navigator.vibrate) try { navigator.vibrate(12); } catch (x) {}
+    startDrag(press.tile, press.x, press.y);
+  }, ed ? 170 : 450);
+}, { passive: true });
+
+// mouse: drag right away in edit mode
+grid.addEventListener('mousedown', e => {
+  if (e.button !== 0 || !editing() || (press && press.touch)) return;
+  const tile = e.target.closest('.tile[data-id]');
+  if (!tile || e.target.closest('.del')) return;
+  e.preventDefault();
+  press = { tile, x: e.clientX, y: e.clientY, mouse: true };
+});
+document.addEventListener('mousemove', e => {
+  if (drag && !press) { moveDrag(e.clientX, e.clientY); return; }
+  if (press && press.mouse && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) {
+    const p = press; press = null; startDrag(p.tile, p.x, p.y); moveDrag(e.clientX, e.clientY);
+  }
+});
+document.addEventListener('mouseup', () => {
+  if (press && press.mouse) press = null;
+  if (drag && !holdT) endDrag();
+});
+
+grid.addEventListener('contextmenu', e => {
+  if (!e.target.closest('.tile[data-id]')) return;
+  if (editing() || S.settings.longPress === 'move') {
+    e.preventDefault();
+    if (!press && !editing()) enterEdit();   // right-click on desktop
+  }
+});
+grid.addEventListener('click', e => {
+  if (Date.now() < suppressUntil) { e.preventDefault(); return; }
+  const del = e.target.closest('.del');
+  if (del) { e.preventDefault(); removeTile(del.closest('.tile').dataset.id); return; }
+  if (e.target.closest('.add')) { openEditor(null); return; }
+  const tile = e.target.closest('.tile[data-id]');
+  if (tile && editing()) { e.preventDefault(); openEditor(tile.dataset.id); }
+});
+grid.addEventListener('dragstart', e => e.preventDefault());
+
+/* ---------- tile editor ---------- */
+const BG_SWATCHES = ['#ffffff', '#000000', '#202124', '#e53935', '#f4511e', '#f59e0b', '#43a047', '#00897b', '#1e88e5', '#3949ab', '#8e24aa', '#d81b60'];
+function swatchesHTML(cur, withAuto) {
+  const on = v => (cur || 'auto') === v ? ' on' : '';
+  const isCustom = cur && cur !== 'auto' && cur !== 'none' && !BG_SWATCHES.includes(cur);
+  return (withAuto ? `<button type="button" class="auto${on('auto')}" data-bg="auto" title="Automatic"></button><button type="button" class="none${on('none')}" data-bg="none" title="None"></button>` : '') +
+    BG_SWATCHES.map(c => `<button type="button" class="${on(c).trim()}" data-bg="${c}" style="background:${c}" title="${c}"></button>`).join('') +
+    `<label class="cust${isCustom ? ' on' : ''}" title="Custom color"${isCustom ? ` style="background:${esc(cur)}"` : ''}>${isCustom ? '' : '+'}<input type="color" data-bgc value="${isCustom ? esc(cur) : '#888888'}"></label>`;
+}
+
+let candTok = 0;
+function openEditor(id) {
+  const orig = id ? S.tiles.find(t => t.id === id) : null;
+  const d = orig ? clone(orig) : { id: uid(), title: '', url: '', icon: { type: 'auto' } };
+  let titleTouched = !!(orig && orig.title), fitTouched = false;
+  let mode = d.icon.type === 'text' ? 'text' : (d.icon.type === 'img' && !d.icon.site ? 'image' : 'site');
+  const memo = {}; memo[mode] = d.icon;
+  let cands = [];
+
+  openSheet(`
+    <div class="sh-t">${orig ? 'Edit tile' : 'New tile'}</div>
+    <div class="pv"><div class="tile" id="pv"></div></div>
+    <label class="fl"><span>Address</span><input id="eUrl" class="inp" type="url" inputmode="url" placeholder="example.com" autocapitalize="off" autocomplete="off" spellcheck="false" value="${esc(d.url)}"></label>
+    <label class="fl"><span>Name</span><input id="eTitle" class="inp" dir="auto" placeholder="Name" value="${esc(d.title)}"></label>
+    <div class="sec">Icon</div>
+    <div class="seg" id="eMode"><button type="button" data-v="site">Website</button><button type="button" data-v="image">Image</button><button type="button" data-v="text">Text</button></div>
+    <div data-p="site"><div class="hint" id="cHint"></div><div class="cands" id="cands"></div></div>
+    <div data-p="image">
+      <label class="fl"><span>Image address</span><input id="eImg" class="inp" type="url" inputmode="url" placeholder="https://…/icon.png" autocapitalize="off" spellcheck="false"></label>
+      <div class="btns"><button type="button" class="btn" id="eUp">Upload from device</button></div>
+      <div class="hint" id="iHint"></div>
+    </div>
+    <div data-p="text">
+      <label class="fl"><span>Letters or emoji</span><input id="eText" class="inp" dir="auto" maxlength="6" placeholder="A"></label>
+      <div class="row"><span>Text color</span><div class="sw" id="eFg"><button type="button" data-fg="#ffffff" style="background:#fff"></button><button type="button" data-fg="#000000" style="background:#000"></button></div></div>
+    </div>
+    <div class="sec">Background</div>
+    <div class="sw" id="eBg"></div>
+    <div id="fitBox"><div class="sec">Image size</div><div class="seg" id="eFit"><button type="button" data-v="fill">Fill</button><button type="button" data-v="fit">With margin</button></div></div>
+    <div class="acts">${orig ? '<button type="button" class="btn danger" id="eDel">Delete</button>' : ''}<span class="sp"></span><button type="button" class="btn" id="eCancel">Cancel</button><button type="button" class="btn pri" id="eSave">Save</button></div>
+  `, () => { candTok++; });
+
+  const q = s => sheet.querySelector(s);
+  const eUrl = q('#eUrl'), eTitle = q('#eTitle'), eImg = q('#eImg'), eText = q('#eText');
+  if (d.icon.type === 'img' && !d.icon.site && d.icon.src) eImg.value = d.icon.src;
+  if (d.icon.type === 'text' && d.icon.text) eText.value = d.icon.text;
+
+  function preview() {
+    q('#pv').innerHTML = iconHTML(d) + `<span class="lb" dir="auto">${esc(d.title || prettyName(d.url) || 'Name')}</span>`;
+    q('#eBg').innerHTML = swatchesHTML(d.icon.bg, true);
+    q('#fitBox').hidden = !(d.icon.type === 'img');
+    q('#eFit').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === (d.icon.fit || 'fill')));
+    q('#eFg').querySelectorAll('button').forEach(b => b.classList.toggle('on', (d.icon.fg || '#ffffff') === b.dataset.fg));
+    q('#cands').querySelectorAll('.cand').forEach(b => b.classList.toggle('on', d.icon.site && d.icon.src === b.dataset.src));
+  }
+  function showMode() {
+    q('#eMode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === mode));
+    sheet.querySelectorAll('[data-p]').forEach(p => p.hidden = p.dataset.p !== mode);
+  }
+  function setIcon(ic) {
+    const keep = d.icon;
+    if (keep && keep.bg && !ic.bg) ic.bg = keep.bg;
+    if (fitTouched && keep && keep.fit && ic.type === 'img') ic.fit = keep.fit;
+    d.icon = ic; memo[mode] = ic; preview();
+  }
+  function cacheInto(ic) {
+    if (ic.data || !ic.src) return;
+    cacheData(ic.src).then(data => {
+      if (!data) return;
+      ic.data = data;
+      if (S.tiles.some(t => t.icon === ic)) { save(); const t = S.tiles.find(t => t.icon === ic); updateTileEl(t); }
+      else if (d.icon === ic) preview();
+    });
+  }
+
+  async function findIcons(autoPick) {
+    const tok = ++candTok;
+    const box = q('#cands'), hint = q('#cHint');
+    if (!hostOf(d.url)) { box.innerHTML = ''; hint.textContent = 'Type the address above to find the site’s icons.'; return; }
+    hint.textContent = 'Looking for icons…'; box.innerHTML = '';
+    cands = await probeCandidates(d.url);
+    if (tok !== candTok) return;
+    if (!cands.length) { hint.textContent = 'No icons found (offline, or the site has none). Use Image or Text instead.'; return; }
+    hint.textContent = 'Tap an icon to use it. Bigger is sharper.';
+    box.innerHTML = cands.map(c => `<button type="button" class="cand" data-src="${esc(c.src)}"><span class="ic${c.kind === 'touch' && c.w >= 100 ? '' : ' fit'}"><img src="${esc(c.src)}" alt="" referrerpolicy="no-referrer"></span>${c.w}px · ${esc(c.label)}</button>`).join('');
+    const cur = d.icon.site && cands.find(c => c.src === d.icon.src);
+    if (mode === 'site' && autoPick && !cur) { const ic = iconFromCandidate(cands[0], d.icon); setIcon(ic); cacheInto(ic); }
+    else preview();
+  }
+
+  let urlT;
+  eUrl.addEventListener('input', () => {
+    d.url = eUrl.value.trim();
+    if (!titleTouched) { d.title = ''; eTitle.placeholder = prettyName(d.url) || 'Name'; }
+    preview();
+    clearTimeout(urlT);
+    urlT = setTimeout(() => { if (mode === 'site') findIcons(true); else candTok++; }, 700);
+  });
+  eTitle.addEventListener('input', () => { d.title = eTitle.value; titleTouched = !!eTitle.value; preview(); });
+
+  q('#eMode').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || b.dataset.v === mode) return;
+    memo[mode] = d.icon; mode = b.dataset.v; showMode();
+    if (memo[mode]) { d.icon = memo[mode]; preview(); }
+    else if (mode === 'text') setIcon({ type: 'text', text: eText.value || '' });
+    else if (mode === 'image') { if (eImg.value) eImg.dispatchEvent(new Event('change')); else { d.icon = { type: 'img', src: '', bg: d.icon.bg }; preview(); } }
+    if (mode === 'site') { if (!memo.site) d.icon = { type: 'auto', bg: d.icon.bg }; findIcons(true); }
+  });
+  q('#cands').addEventListener('click', e => {
+    const b = e.target.closest('.cand'); if (!b) return;
+    const c = cands.find(c => c.src === b.dataset.src); if (!c) return;
+    const ic = iconFromCandidate(c, d.icon); setIcon(ic); cacheInto(ic);
+  });
+  eImg.addEventListener('change', async () => {
+    const src = normUrl(eImg.value); const hint = q('#iHint');
+    if (!src) return;
+    hint.textContent = 'Loading…';
+    const img = await loadImg(src, false);
+    if (!img) { hint.textContent = 'Could not load that image.'; return; }
+    hint.textContent = img.naturalWidth + ' × ' + img.naturalHeight + ' px';
+    const ic = { type: 'img', src, fit: 'fill' }; setIcon(ic); cacheInto(ic);
+  });
+  q('#eUp').addEventListener('click', async () => {
+    const f = await pickFile('image/*'); if (!f) return;
+    const hint = q('#iHint'); hint.textContent = 'Reading…';
+    const data = await fileToData(f, 192);
+    if (!data) { hint.textContent = 'Could not read that image.'; return; }
+    hint.textContent = 'Uploaded: ' + f.name;
+    eImg.value = '';
+    setIcon({ type: 'img', src: '', data, fit: 'fill', upload: true });
+  });
+  eText.addEventListener('input', () => { if (mode !== 'text') return; d.icon.text = eText.value.trim(); preview(); });
+  q('#eFg').addEventListener('click', e => { const b = e.target.closest('[data-fg]'); if (!b) return; d.icon.fg = b.dataset.fg; preview(); });
+  q('#eBg').addEventListener('click', e => { const b = e.target.closest('[data-bg]'); if (!b) return; d.icon.bg = b.dataset.bg; preview(); });
+  q('#eBg').addEventListener('input', e => { if (e.target.matches('[data-bgc]')) { d.icon.bg = e.target.value; q('#pv .ic').style.background = e.target.value; } });
+  q('#eBg').addEventListener('change', e => { if (e.target.matches('[data-bgc]')) { d.icon.bg = e.target.value; preview(); } });
+  q('#eFit').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; d.icon.fit = b.dataset.v; fitTouched = true; preview(); });
+  q('#eCancel').onclick = () => popLayer();
+  if (orig) q('#eDel').onclick = () => { popLayer(); removeTile(orig.id); };
+  q('#eSave').onclick = () => {
+    const url = normUrl(eUrl.value);
+    if (!url) { toast('Enter an address first'); eUrl.focus(); return; }
+    d.url = url;
+    d.title = eTitle.value.trim();
+    if (!d.title) d.title = prettyName(url) || url;
+    let ic = d.icon;
+    if (ic.type === 'img' && !ic.src && !ic.data) ic = { type: 'auto', bg: ic.bg };
+    if (ic.type === 'text' && !ic.text) delete ic.text;
+    if (ic.type === 'auto' && orig && orig.url === url && orig.icon && orig.icon.type !== 'auto' && mode === 'site') ic = orig.icon;
+    d.icon = ic;
+    if (orig) Object.assign(orig, d); else S.tiles.push(d);
+    save(); render(); popLayer();
+    if (ic.type === 'auto') setTimeout(resolveAutos, 50);
+  };
+
+  showMode(); preview();
+  if (mode === 'site') findIcons(d.icon.type === 'auto');
+  else if (!hostOf(d.url)) q('#cHint').textContent = 'Type the address above to find the site’s icons.';
+  if (!orig) setTimeout(() => eUrl.focus(), 250);
+}
+
+/* ---------- settings ---------- */
+function segHTML(k, opts, v) {
+  return `<div class="seg" data-k="${k}">` + opts.map(([val, label]) => `<button type="button" data-v="${val}" class="${String(v) === String(val) ? 'on' : ''}">${label}</button>`).join('') + '</div>';
+}
+function toggleHTML(k, label, v) {
+  return `<label class="row"><span>${label}</span><input type="checkbox" class="tgi" data-k="${k}"${v ? ' checked' : ''}><i class="tg"></i></label>`;
+}
+function settingsHTML() {
+  const st = S.settings;
+  const accCustom = !ACCENTS.includes(st.accent);
+  return `
+  <div class="sh-t">Settings</div>
+  <div class="sec">Look</div>
+  <div class="row"><span>Theme</span>${segHTML('theme', [['auto', 'Auto'], ['dark', 'Dark'], ['light', 'Light']], st.theme)}</div>
+  <div class="row"><span>Accent</span><div class="sw" data-k="accent">${ACCENTS.map(c => `<button type="button" data-v="${c}" class="${st.accent === c ? 'on' : ''}" style="background:${c}"></button>`).join('')}<label class="cust${accCustom ? ' on' : ''}"${accCustom ? ` style="background:${esc(st.accent)}"` : ''}>${accCustom ? '' : '+'}<input type="color" data-k="accent" value="${esc(st.accent)}"></label></div></div>
+  <div class="row"><span>Icon size</span>${segHTML('size', [['s', 'S'], ['m', 'M'], ['l', 'L']], st.size)}</div>
+  <div class="row"><span>Shape</span>${segHTML('shape', [['rounded', 'Rounded'], ['circle', 'Circle'], ['square', 'Square']], st.shape)}</div>
+  <div class="row"><span>Columns</span>${segHTML('cols', [[0, 'Auto'], [3, '3'], [4, '4'], [5, '5'], [6, '6']], st.cols)}</div>
+  ${toggleHTML('labels', 'Names under icons', st.labels)}
+  ${toggleHTML('anim', 'Animations', st.anim)}
+
+  <div class="sec">Background</div>
+  ${segHTML('bgType', [['none', 'Theme'], ['color', 'Color'], ['image', 'Image']], st.bgType)}
+  ${st.bgType === 'color' ? `<div class="row"><span>Color</span><input type="color" data-k="bgColor" value="${esc(st.bgColor)}" style="width:64px;height:36px;border:0;background:none"></div>` : ''}
+  ${st.bgType === 'image' ? `<label class="fl"><span>Image address</span><input class="inp" type="url" data-k="bgImage" placeholder="https://…/wallpaper.jpg" value="${/^data:/.test(st.bgImage) ? '' : esc(st.bgImage)}"></label>
+    <div class="btns"><button type="button" class="btn" data-act="bgUpload">Upload from device</button></div>
+    <div class="hint">${/^data:/.test(st.bgImage) ? 'Using an uploaded picture.' : ''}</div>` : ''}
+
+  <div class="sec">Search</div>
+  ${toggleHTML('search', 'Search bar', st.search)}
+  <label class="fl"><span>Search engine</span><select class="inp" data-k="engine">${Object.keys(ENGINES).map(k => `<option value="${k}"${st.engine === k ? ' selected' : ''}>${ENGINES[k][0]}</option>`).join('')}</select></label>
+  ${st.engine === 'custom' ? `<label class="fl"><span>Search address, %s = your words</span><input class="inp" type="url" data-k="customEngine" placeholder="https://example.com/search?q=%s" value="${esc(st.customEngine)}"></label>` : ''}
+
+  <div class="sec">Tiles</div>
+  ${toggleHTML('newTab', 'Open tiles in a new tab', st.newTab)}
+  <div class="row"><span>Long-press a tile</span>${segHTML('longPress', [['move', 'Rearrange'], ['menu', 'Browser menu']], st.longPress)}</div>
+  <div class="btns"><button type="button" class="btn" data-act="edit">Rearrange / edit tiles</button><button type="button" class="btn" data-act="refetch">Refresh site icons</button></div>
+
+  <div class="sec">Backup</div>
+  <div class="hint">Tiles live in this browser only. Export a backup now and then. If you put the exported <b>dial.json</b> next to index.html in your repo, a fresh browser starts from it.</div>
+  <div class="btns">
+    <button type="button" class="btn" data-act="export">Export dial.json</button>
+    <button type="button" class="btn" data-act="import">Import file</button>
+    ${/^https?:$/.test(location.protocol) ? '<button type="button" class="btn" data-act="repo">Load dial.json from site</button>' : ''}
+    <button type="button" class="btn danger" data-act="reset">Reset</button>
+  </div>
+  <div class="foot">Speed Dial ${VERSION} · ${S.tiles.length} tiles</div>`;
+}
+function openSettings() {
+  openSheet(settingsHTML());
+}
+function refreshSettings() {
+  if (!body.classList.contains('sheet-open') || !sheet.querySelector('[data-act="export"]')) return;
+  const y = sheet.scrollTop; sheet.innerHTML = settingsHTML(); sheet.scrollTop = y;
+}
+function setSetting(k, v) {
+  if (k === 'cols') v = +v;
+  S.settings[k] = v; save(); render(); refreshSettings();
+}
+$('#bSet').onclick = openSettings;
+
+sheet.addEventListener('click', async e => {
+  if (!sheet.querySelector('[data-act="export"]')) return;     // only for the settings sheet
+  const segBtn = e.target.closest('[data-k] > button[data-v]');
+  if (segBtn) { setSetting(segBtn.parentNode.dataset.k, segBtn.dataset.v); return; }
+  const a = e.target.closest('[data-act]'); if (!a) return;
+  const act = a.dataset.act;
+  if (act === 'edit') popLayer(enterEdit);
+  else if (act === 'refetch') {
+    let n = 0;
+    S.tiles.forEach(t => { if (!t.icon || t.icon.type === 'auto' || t.icon.site || (t.icon.type === 'text' && t.icon.auto)) { t.icon = { type: 'auto', bg: t.icon && t.icon.bg }; n++; } });
+    save(); render(); resolveAutos();
+    toast(n ? `Fetching icons for ${n} tiles…` : 'No tiles use site icons');
+  }
+  else if (act === 'export') {
+    const blob = new Blob([JSON.stringify({ app: 'speed-dial', version: 1, exported: new Date().toISOString(), tiles: S.tiles, settings: S.settings }, null, 1)], { type: 'application/json' });
+    const u = URL.createObjectURL(blob), l = document.createElement('a');
+    l.href = u; l.download = 'dial.json'; document.body.appendChild(l); l.click(); l.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 5000);
+  }
+  else if (act === 'import') {
+    const f = await pickFile('application/json,.json,.txt'); if (!f) return;
+    let j = null; try { j = normalize(JSON.parse(await f.text())); } catch (x) {}
+    if (!j) { toast('That file is not a speed dial backup'); return; }
+    if (!confirm(`Replace your ${S.tiles.length} tiles and settings with ${j.tiles.length} tiles from the file?`)) return;
+    S = j; save(); render(); refreshSettings(); resolveAutos(); toast('Imported ' + j.tiles.length + ' tiles');
+  }
+  else if (act === 'repo') {
+    const j = await fetchRepoDial();
+    if (!j) { toast('No dial.json found next to this page'); return; }
+    if (!confirm(`Replace your ${S.tiles.length} tiles and settings with ${j.tiles.length} tiles from dial.json?`)) return;
+    S = j; save(); render(); refreshSettings(); resolveAutos(); toast('Loaded ' + j.tiles.length + ' tiles');
+  }
+  else if (act === 'reset') {
+    if (!confirm('Reset all tiles and settings to the defaults?')) return;
+    S = defaults(); save(); render(); refreshSettings(); resolveAutos();
+  }
+  else if (act === 'bgUpload') {
+    const f = await pickFile('image/*'); if (!f) return;
+    toast('Reading picture…');
+    const data = await fileToData(f, 1600, true);
+    if (!data) { toast('Could not read that picture'); return; }
+    S.settings.bgImage = data;
+    if (!save()) { S.settings.bgImage = ''; return; }
+    render(); refreshSettings(); toast('Background set');
+  }
+});
+sheet.addEventListener('change', e => {
+  const el = e.target;
+  if (!el.dataset.k || !sheet.querySelector('[data-act="export"]')) return;
+  if (el.type === 'checkbox') setSetting(el.dataset.k, el.checked);
+  else if (el.dataset.k === 'bgImage') setSetting('bgImage', el.value.trim() ? normUrl(el.value) : '');
+  else setSetting(el.dataset.k, el.value);
+});
+
+/* ---------- search ---------- */
+$('#sf').addEventListener('submit', e => {
+  e.preventDefault();
+  const v = $('#q').value.trim(); if (!v) return;
+  let url;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v) || /^about:/i.test(v)) url = v;
+  else if (!/\s/.test(v) && (/^[^\s/]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(v) || /^localhost(:\d+)?(\/|$)/i.test(v) || /^\d{1,3}(\.\d{1,3}){3}(:\d+)?(\/|$)/.test(v))) url = 'https://' + v;
+  else {
+    const st = S.settings;
+    let tpl = st.engine === 'custom' ? st.customEngine : (ENGINES[st.engine] || ENGINES.ddg)[1];
+    if (!tpl || tpl.indexOf('%s') < 0) tpl = ENGINES.ddg[1];
+    url = tpl.replace('%s', encodeURIComponent(v));
+  }
+  $('#q').blur();
+  location.href = url;
+});
+
+/* ---------- page icon ---------- */
+function setPageIcon() {
+  const mk = n => {
+    const c = document.createElement('canvas'); c.width = c.height = n;
+    const x = c.getContext('2d');
+    const rr = (X, Y, w, h, r) => { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); x.fill(); };
+    x.fillStyle = '#1d1f24'; rr(0, 0, n, n, n * .22);
+    x.fillStyle = S.settings.accent;
+    const g = n * .17, s = (n - g * 3) / 2;
+    for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) rr(g + i * (s + g), g + j * (s + g), s, s, s * .28);
+    return c.toDataURL('image/png');
+  };
+  try {
+    [['icon', 64], ['apple-touch-icon', 180]].forEach(([rel, n]) => {
+      let l = document.querySelector(`link[rel="${rel}"]`);
+      if (!l) { l = document.createElement('link'); l.rel = rel; document.head.appendChild(l); }
+      l.href = mk(n);
+    });
+  } catch (e) {}
+}
+
+/* ---------- start ---------- */
+async function init() {
+  S = load();
+  if (!S) { S = (await fetchRepoDial()) || defaults(); save(); }
+  render();
+  setPageIcon();
+  const onScheme = () => { if (S.settings.theme === 'auto') applySettings(); };
+  if (mqDark.addEventListener) mqDark.addEventListener('change', onScheme); else if (mqDark.addListener) mqDark.addListener(onScheme);
+  addEventListener('storage', e => { if (e.key === KEY && !editing() && !body.classList.contains('sheet-open')) { const j = load(); if (j) { S = j; render(); } } });
+  addEventListener('pageshow', e => { if (e.persisted) { $('#q').value = ''; } });
+  setTimeout(resolveAutos, 600);
+}
+init();
+})();
+</script>
+</body>
+</html>
