@@ -129,7 +129,7 @@ label.row{cursor:pointer}
 <script>
 (() => {
 'use strict';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const KEY = 'speeddial.v1';
 
 const $ = s => document.querySelector(s);
@@ -152,7 +152,7 @@ const ENGINES = {
 };
 const DEF_SETTINGS = {
   theme: 'auto', accent: '#4f8cff', size: 'm', shape: 'rounded', cols: 0,
-  labels: true, anim: true, search: true, engine: 'ddg', customEngine: '',
+  labels: true, anim: true, search: true, searchNewTab: true, engine: 'ddg', customEngine: '',
   newTab: false, longPress: 'move', bgType: 'none', bgColor: '#1b2a3a', bgImage: ''
 };
 const DEF_TILES = [
@@ -185,6 +185,7 @@ function defaults() {
 }
 function load() { try { return normalize(JSON.parse(localStorage.getItem(KEY))); } catch (e) { return null; } }
 function save() {
+  syncIcons();
   try { localStorage.setItem(KEY, JSON.stringify(S)); return true; }
   catch (e) { toast('Could not save: browser storage is full. Try smaller images.'); return false; }
 }
@@ -759,6 +760,7 @@ function settingsHTML() {
 
   <div class="sec">Search</div>
   ${toggleHTML('search', 'Search bar', st.search)}
+  ${toggleHTML('searchNewTab', 'Open searches in a new tab', st.searchNewTab)}
   <label class="fl"><span>Search engine</span><select class="inp" data-k="engine">${Object.keys(ENGINES).map(k => `<option value="${k}"${st.engine === k ? ' selected' : ''}>${ENGINES[k][0]}</option>`).join('')}</select></label>
   ${st.engine === 'custom' ? `<label class="fl"><span>Search address, %s = your words</span><input class="inp" type="url" data-k="customEngine" placeholder="https://example.com/search?q=%s" value="${esc(st.customEngine)}"></label>` : ''}
 
@@ -858,7 +860,12 @@ $('#sf').addEventListener('submit', e => {
     url = tpl.replace('%s', encodeURIComponent(v));
   }
   $('#q').blur();
-  location.href = url;
+  if (S.settings.searchNewTab) {
+    const a = document.createElement('a');
+    a.href = url; a.target = '_blank'; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+    $('#q').value = '';
+  } else location.href = url;
 });
 
 /* ---------- page icon ---------- */
@@ -882,12 +889,42 @@ function setPageIcon() {
   } catch (e) {}
 }
 
+/* ---------- offline cache (service worker) ---------- */
+// sw.js keeps this page and the tiles' icon pictures on the device,
+// so the dial opens instantly instead of waiting for the network.
+const swOK = 'serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(location.protocol);
+let syncT;
+function syncIcons() {
+  if (!swOK || !S) return;
+  clearTimeout(syncT);
+  syncT = setTimeout(() => {
+    const urls = new Set();
+    for (const t of S.tiles) {
+      const ic = t.icon;
+      if (ic && ic.type === 'img' && !ic.data && /^https?:/i.test(ic.src || '')) urls.add(ic.src);
+    }
+    const bg = S.settings.bgType === 'image' && S.settings.bgImage;
+    if (bg && /^https?:/i.test(bg)) urls.add(bg);
+    navigator.serviceWorker.ready.then(r => r.active && r.active.postMessage({ type: 'icons', urls: [...urls] })).catch(() => {});
+  }, 400);
+}
+function startSW() {
+  if (!swOK) return;
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => {
+    if (e.data && e.data.type === 'updated' && !editing() && !body.classList.contains('sheet-open'))
+      toast('Speed Dial was updated', 'Reload', () => location.reload());
+  });
+  syncIcons();
+}
+
 /* ---------- start ---------- */
 async function init() {
   S = load();
   if (!S) { S = (await fetchRepoDial()) || defaults(); save(); }
   render();
   setPageIcon();
+  startSW();
   const onScheme = () => { if (S.settings.theme === 'auto') applySettings(); };
   if (mqDark.addEventListener) mqDark.addEventListener('change', onScheme); else if (mqDark.addListener) mqDark.addListener(onScheme);
   addEventListener('storage', e => { if (e.key === KEY && !editing() && !body.classList.contains('sheet-open')) { const j = load(); if (j) { S = j; render(); } } });
