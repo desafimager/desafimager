@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aerial – your own proxy</title>
+<meta name="theme-color" content="#0b0b0d">
+<style>
+  body { margin: 0; padding: 20px 18px 40px; background: #0b0b0d; color: #e8e8ea; font: 15px/1.55 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; max-width: 720px; }
+  h1 { font-size: 20px; margin: 4px 0 12px; }
+  h2 { font-size: 16px; margin: 22px 0 8px; }
+  a { color: #7c9cff; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  pre { background: #17171b; border-radius: 10px; padding: 12px; overflow-x: auto; white-space: pre; }
+  .muted { color: #a0a0a8; font-size: 13px; }
+  button { background: #3a6df0; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; font: inherit; }
+  ol li { margin-bottom: 6px; }
+</style>
+</head>
+<body>
+<h1>Aerial without the helper: your own proxy</h1>
+<p>Most podcast servers do not let web pages read their feeds and covers. In Tampermonkey (or Violentmonkey) the
+<a href="../aerial.user.js">Aerial helper</a> takes care of that. In a browser without such an add-on (Via, for example),
+Aerial can use a small proxy of your own instead. A free Cloudflare Worker is enough for personal use
+(100,000 requests a day).</p>
+
+<h2>Steps</h2>
+<ol>
+  <li>Sign up or log in at <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener">dash.cloudflare.com</a> (free plan).</li>
+  <li>Open <b>Workers &amp; Pages</b> → <b>Create</b> → <b>Create Worker</b>, name it e.g. <code>aerial-proxy</code>, and press <b>Deploy</b>.</li>
+  <li>Press <b>Edit code</b>, replace everything with the code below, and press <b>Deploy</b> again.</li>
+  <li>Copy the Worker's address (like <code>https://aerial-proxy.yourname.workers.dev</code>).</li>
+  <li>In Aerial: <b>Settings → Connection → Proxy</b>, enter that address followed by <code>/?url=</code>, for example
+    <code>https://aerial-proxy.yourname.workers.dev/?url=</code>, and press <b>Save</b>.</li>
+</ol>
+<p class="muted">The proxy only answers pages from desafimager.github.io (in the browser). It passes requests on as they are and keeps nothing.</p>
+
+<h2>Worker code <button id="copy">Copy</button></h2>
+<pre id="code">// Aerial proxy (Cloudflare Worker): fetches ?url=... and lets the Aerial page read the answer.
+const ALLOWED_ORIGIN = 'https://desafimager.github.io';
+const CORS = {
+  'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
+  'Access-Control-Allow-Headers': 'range, if-none-match, if-modified-since',
+  'Access-Control-Expose-Headers': '*',
+  'Access-Control-Max-Age': '86400',
+  'Vary': 'Origin',
+};
+
+export default {
+  async fetch(request) {
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+    const target = new URL(request.url).searchParams.get('url');
+    if (!target || !/^https?:\/\//i.test(target)) return new Response('Aerial proxy: missing ?url=', { status: 400, headers: CORS });
+    const headers = new Headers();
+    for (const h of ['range', 'if-none-match', 'if-modified-since', 'accept']) {
+      const v = request.headers.get(h);
+      if (v) headers.set(h, v);
+    }
+    let res;
+    try {
+      res = await fetch(target, { headers, redirect: 'follow' });
+    } catch (e) {
+      return new Response('Aerial proxy: ' + e.message, { status: 502, headers: CORS });
+    }
+    const out = new Response(res.body, res);
+    for (const [k, v] of Object.entries(CORS)) out.headers.set(k, v);
+    out.headers.set('X-Final-Url', res.url); // where redirects ended (used by "Check this episode")
+    return out;
+  },
+};</pre>
+<script>
+  document.getElementById('copy').onclick = function () {
+    var t = document.getElementById('code').textContent, b = this;
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { b.textContent = 'Copied ✓'; }, function () { alert('Select the code and copy it by hand.'); });
+  };
+</script>
+</body>
+</html>
