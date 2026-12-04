@@ -5,7 +5,7 @@
 
 (function () {
   'use strict';
-  const AERIAL_VERSION = '1.0.0';
+  const AERIAL_VERSION = '1.1.0';
 
   /* ---------- storage: this page's IndexedDB ('aerial' database, one record per saved value) ---------- */
   // Every saved value (the list of shows, each show's episodes, positions, settings) is its own record, so
@@ -77,12 +77,11 @@
     played: {},   // { [episodeUrl]: true }
     progress: {}, // { [episodeUrl]: seconds }
     tab: 'podcasts',
-    libraryView: 'big-grid', // 'list' | 'small-grid' | 'big-grid' | 'grid-4'
-    radioView: 'list', // 'list' | 'small-grid' | 'big-grid' | 'grid-4'
+    libraryView: 'small-grid', // 'list' | 'small-grid' | 'grid-4'
+    radioView: 'list', // 'list' | 'small-grid' | 'grid-4'
     librarySort: 'manual',     // 'manual' | 'newest' | 'alpha' — display order only, persisted
     libraryReorderMode: false, // toggled in-session only, not persisted
     radioReorderMode: false, // toggled in-session only, not persisted
-    theme: 'dark', // 'dark' | 'light' | 'auto'
     lite: false,   // "Light" display for slow devices: no animations, gradients or shadows (per browser)
     proxy: '',     // optional address of your own proxy, used without the helper for servers that refuse web pages
     episodeFilterQuery: '',
@@ -92,11 +91,8 @@
     buffering: false, // transient, not persisted — true while the current audio is (re)connecting
     episodeSearch: { open: false, query: '' }, // cross-library episode search panel (transient)
     radioFavOnly: false,   // transient — Radio tab shows only favorites
-    recentStations: [],    // station ids, most recent first — persisted
     reconnectAt: 0,        // transient — epoch ms of the next radio reconnect attempt
     reconnectFailed: false, // transient — radio gave up reconnecting
-    queue: [],    // Up Next: [{ title, url, artwork, epUrl, feedId }] — persisted
-    sleep: null,  // transient — { mode: 'time', endsAt } | { mode: 'episode' } | null
     skipEndsAt: 0, // transient — epoch ms when the current radio skip-start ends (0 = none)
     stationNowPlayingText: null, // transient — best-effort track/programme text for the current radio stream
     podcastSearch: { query: '', results: null, loading: false },
@@ -479,18 +475,10 @@
     registerFeeds([makeFeed(parseFeed(await fetchText(url), url), { url })]);
   }
 
-  async function addFeedFromFile(file) {
-    registerFeeds([makeFeed(parseFeed(await file.text(), file.name), { url: null, local: true, sourceFileName: file.name }, file.name)]);
-  }
-
   function removeFeed(id) {
     state.feeds = state.feeds.filter((f) => f.id !== id);
     storeDelete(showKey(id));
     saveFeeds();
-    if (state.queue.some((q) => q.feedId === id)) {
-      state.queue = state.queue.filter((q) => q.feedId !== id);
-      storeSet('aerial_queue', state.queue);
-    }
     render();
   }
 
@@ -522,13 +510,6 @@
     }
     cacheFeedArtwork(feed); // no-op if the artwork URL hasn't changed since it was cached
     return changed;
-  }
-
-  async function reloadFeedFromFile(feed, file) {
-    applyParsedFeedUpdate(feed, parseFeed(await file.text(), file.name));
-    feed.sourceFileName = file.name;
-    saveFeeds();
-    render();
   }
 
   // A cheap fingerprint of a feed's episode list, taken from the raw text without parsing it: how many
@@ -732,8 +713,6 @@ ${items}
 
   function removeRadio(id) {
     state.radios = state.radios.filter((r) => r.id !== id);
-    state.recentStations = state.recentStations.filter((x) => x !== id);
-    storeSet('aerial_recent_stations', state.recentStations);
     saveRadios();
     render();
   }
@@ -902,7 +881,7 @@ ${items}
   const audio = new Audio();
   audio.preload = 'none';
 
-  let outputVolume = 1;  // what the listener is meant to hear (the sleep timer fades this)
+  let outputVolume = 1;  // what the listener is meant to hear
   let skipQuiet = false; // a radio skip-start is holding the sound down (see applyStationSkipStart)
   function applyVolume() {
     audio.volume = skipQuiet ? Math.min(outputVolume, SKIP_VOLUME) : outputVolume;
@@ -1207,14 +1186,9 @@ ${items}
     pendingSeek = null;
     state.nowPlaying = { title, url, artwork, kind, epUrl, feedId };
     storeSet('aerial_now_playing', state.nowPlaying);
-    if (kind === 'podcast' && epUrl && state.queue.some((q) => q.epUrl === epUrl)) {
-      state.queue = state.queue.filter((q) => q.epUrl !== epUrl); // playing it takes it off the queue
-      storeSet('aerial_queue', state.queue);
-    }
     stopSkipCountdown();
     resetReconnect();
     wantRadio = (kind === 'radio');
-    if (kind === 'radio') noteRecentStation(url);
     playErrorShownFor = null;
     const showOfEp = kind === 'podcast' ? state.feeds.find((f) => f.id === feedId) : null;
     setNoReferrer(!!(showOfEp && showOfEp.noReferrer));
@@ -1376,7 +1350,7 @@ ${items}
 
   /* ---------- playback speed (remembered per show) ---------- */
   const SPEEDS = [0.8, 1, 1.25, 1.5, 1.75, 2];
-  let speedBtn = null, sleepBtn = null, queueBtn = null;
+  let speedBtn = null;
 
   function currentSpeed() {
     const np = state.nowPlaying;
@@ -1411,7 +1385,7 @@ ${items}
     updateSpeedLabel();
   }
 
-  /* ---------- bottom sheet (used by sleep timer + queue) ---------- */
+  /* ---------- bottom sheet (used by the episode check) ---------- */
   function closeSheet() {
     const sheet = document.getElementById('ar-sheet');
     if (sheet) sheet.remove();
@@ -1431,107 +1405,6 @@ ${items}
     host.appendChild(sheet);
   }
 
-  /* ---------- sleep timer ---------- */
-  const SLEEP_FADE_MS = 8000;
-  let sleepTicker = null, fadeTimer = null;
-
-  function formatSleepLeft(ms) {
-    const sec = Math.max(0, Math.ceil(ms / 1000));
-    return sec >= 60 ? Math.ceil(sec / 60) + 'm' : sec + 's';
-  }
-
-  function updateSleepButton() {
-    if (!sleepBtn) return;
-    const sl = state.sleep;
-    if (!sl) sleepBtn.textContent = 'Sleep';
-    else if (sl.mode === 'episode') sleepBtn.textContent = 'Sleep: end of ep.';
-    else sleepBtn.textContent = 'Sleep: ' + formatSleepLeft(sl.endsAt - Date.now());
-    sleepBtn.classList.toggle('ar-on', !!sl);
-  }
-
-  function cancelSleep() {
-    state.sleep = null;
-    if (sleepTicker) { clearInterval(sleepTicker); sleepTicker = null; }
-    if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; setOutputVolume(1); }
-    updateSleepButton();
-  }
-
-  function finishSleep() {
-    state.sleep = null;
-    if (sleepTicker) { clearInterval(sleepTicker); sleepTicker = null; }
-    if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
-    audio.pause();
-    setOutputVolume(1); // restore for the next time something plays
-    updateSleepButton();
-  }
-
-  function startSleepFade() {
-    const from = outputVolume;
-    const t0 = Date.now();
-    fadeTimer = setInterval(() => {
-      const p = (Date.now() - t0) / SLEEP_FADE_MS;
-      if (p >= 1) { finishSleep(); return; }
-      setOutputVolume(Math.max(0, from * (1 - p)));
-    }, 250);
-  }
-
-  function tickSleep() {
-    const sl = state.sleep;
-    if (!sl || sl.mode !== 'time') { cancelSleep(); return; }
-    const left = sl.endsAt - Date.now();
-    if (left <= 0) { finishSleep(); return; }
-    updateSleepButton();
-    if (left <= SLEEP_FADE_MS && !fadeTimer && !audio.paused) startSleepFade();
-  }
-
-  function setSleep(mode, minutes) {
-    cancelSleep();
-    if (mode === 'episode') {
-      state.sleep = { mode: 'episode' };
-    } else if (mode === 'time') {
-      state.sleep = { mode: 'time', endsAt: Date.now() + minutes * 60000 };
-      sleepTicker = setInterval(tickSleep, 1000);
-    }
-    updateSleepButton();
-  }
-
-  function openSleepSheet() {
-    const box = document.createElement('div');
-    box.appendChild(el('<div class="ar-sheet-title">Sleep timer</div>'));
-    const add = (label, fn) => {
-      const b = el('<button class="ar-menu-item"></button>');
-      b.textContent = label;
-      b.onclick = () => { fn(); closeSheet(); };
-      box.appendChild(b);
-    };
-    add('15 minutes', () => setSleep('time', 15));
-    add('30 minutes', () => setSleep('time', 30));
-    add('60 minutes', () => setSleep('time', 60));
-    if (state.nowPlaying && state.nowPlaying.kind === 'podcast') add('End of this episode', () => setSleep('episode'));
-    if (state.sleep) add('Turn off timer', () => cancelSleep());
-    openSheet(box);
-  }
-
-  /* ---------- Up Next queue ---------- */
-  function updateQueueButton() {
-    if (!queueBtn) return;
-    const n = state.queue.length;
-    queueBtn.textContent = n ? 'Queue (' + n + ')' : 'Queue';
-    queueBtn.classList.toggle('ar-on', n > 0);
-  }
-
-  function saveQueue() {
-    storeSet('aerial_queue', state.queue);
-    updateQueueButton();
-  }
-
-  function queueEpisode(ep, feed, atFront) {
-    state.queue = state.queue.filter((q) => q.epUrl !== ep.url); // no duplicates; re-queueing moves it
-    const item = { title: ep.title, url: ep.url, artwork: ep.artwork || feed.artwork || null, epUrl: ep.url, feedId: feed.id };
-    if (atFront) state.queue.unshift(item); else state.queue.push(item);
-    saveQueue();
-  }
-
   function playEpisode(ep, feed) {
     play({ title: ep.title, url: ep.url, artwork: ep.artwork || feed.artwork, kind: 'podcast', epUrl: ep.url, feedId: feed.id });
   }
@@ -1542,58 +1415,13 @@ ${items}
     else playEpisode(ep, feed);
   }
 
-  function playQueueItem(item) {
-    play({ title: item.title, url: item.url, artwork: item.artwork, kind: 'podcast', epUrl: item.epUrl, feedId: item.feedId });
-  }
-
-  function playNextFromQueue() {
-    if (!state.queue.length) return false;
-    playQueueItem(state.queue[0]); // play() takes it off the queue
-    return true;
-  }
-
-  // Lock-screen / headset "next": queue first, otherwise next episode of the show
+  // Lock-screen / headset "next": the next episode of the show
   function playNextManual() {
-    if (playNextFromQueue()) return;
     const np = state.nowPlaying;
     if (!np || np.kind !== 'podcast') return;
     const feed = feedForNowPlaying(np);
     const next = feed && findNextEpisode(feed, np.epUrl, np.title);
     if (next) playEpisode(next, feed);
-  }
-
-  function openQueueSheet() {
-    const box = document.createElement('div');
-    function draw() {
-      box.innerHTML = '';
-      box.appendChild(el('<div class="ar-sheet-title">Up next</div>'));
-      if (!state.queue.length) {
-        box.appendChild(el('<div class="ar-sheet-empty">The queue is empty. Use \u201CPlay next\u201D or \u201CAdd to queue\u201D in an episode\u2019s \u22EE menu.</div>'));
-        return;
-      }
-      state.queue.forEach((q, i) => {
-        const row = el('<div class="ar-q-row"><span class="ar-q-title"></span></div>');
-        row.querySelector('.ar-q-title').textContent = q.title;
-        const mk = (label, title, fn, disabled) => {
-          const b = el('<button class="ar-q-btn"></button>');
-          b.textContent = label; b.title = title; b.disabled = !!disabled;
-          b.onclick = fn;
-          row.appendChild(b);
-        };
-        mk('\u25B2', 'Move up', () => {
-          const t = state.queue[i - 1]; state.queue[i - 1] = state.queue[i]; state.queue[i] = t;
-          saveQueue(); draw();
-        }, i === 0);
-        mk('\u2715', 'Remove', () => { state.queue.splice(i, 1); saveQueue(); draw(); });
-        mk('\u25B6', 'Play now', () => { closeSheet(); playQueueItem(q); });
-        box.appendChild(row);
-      });
-      const clear = el('<button class="ar-menu-item" style="margin-top:10px;">Clear queue</button>');
-      clear.onclick = () => { state.queue = []; saveQueue(); draw(); };
-      box.appendChild(clear);
-    }
-    draw();
-    openSheet(box);
   }
 
   // Date plus the remembered listening position, e.g. "Sep 12 \u00B7 12:34 / 45:00",
@@ -1627,10 +1455,6 @@ ${items}
       storeSet('aerial_played', state.played);
       storeSet('aerial_progress', state.progress);
       syncPlaybackUI();
-    }
-    if (np && np.kind === 'podcast') {
-      if (state.sleep && state.sleep.mode === 'episode') { cancelSleep(); return; } // sleep timer: stop after this episode
-      if (playNextFromQueue()) return; // Up Next beats the show's own playlist order
     }
     // playlist behavior: keep going through the same show in whatever order
     // its episode list is currently sorted (newest-first or oldest-first)
@@ -1808,7 +1632,7 @@ ${items}
 
   /* ---------- radio: auto-reconnect + backup streams ---------- */
   // wantRadio = "the listener expects live audio right now". It turns off on any pause
-  // (user, sleep timer, etc.), so we only ever reconnect streams that dropped on their own.
+  // (by the user, for example), so we only ever reconnect streams that dropped on their own.
   let wantRadio = false;
   let reconnectTimer = null, reconnectTicker = null, stallTimer = null, reconnectAttempt = 0;
   const RECONNECT_MAX = 6;
@@ -1954,7 +1778,6 @@ ${items}
       return;
     }
     // Visible again: catch up on what was delayed or deliberately skipped while hidden.
-    if (state.sleep && state.sleep.mode === 'time') tickSleep(); // timers can be delayed while the screen is off
     endSkipIfDue();
     updatePlayerProgress();
     refreshEpisodeStamps();
@@ -2045,12 +1868,6 @@ ${items}
         font-family: -apple-system, system-ui, sans-serif; background:var(--ar-bg); color:var(--ar-text); min-height:100vh; padding-bottom:140px; box-sizing:border-box;
         max-width:1100px; margin:0 auto;
       }
-      #aerial-app.ar-theme-light {
-        --ar-bg:#f5f5f7; --ar-bg-alt:#ffffff; --ar-card-bg:#ffffff; --ar-surface:#ececef; --ar-surface-2:#e2e2e6;
-        --ar-placeholder-bg:#d8d8dc; --ar-text:#1a1a1e; --ar-text-muted:#6b6b70; --ar-text-muted-2:#85858a;
-        --ar-text-faint:#9a9aa0; --ar-danger:#d92d2d; --ar-badge:#e0393f;
-        --ar-now-playing-bg:rgba(58,109,240,0.12); --ar-now-playing-text:#2a52c7; --ar-shadow:rgba(0,0,0,0.15);
-      }
       #aerial-app * { box-sizing: border-box; }
       .ar-tabs { display:flex; align-items:center; gap:8px; padding:12px; position:sticky; top:0; background:var(--ar-bg); z-index:2; }
       .ar-tab { position:relative; flex:1; display:flex; align-items:center; justify-content:center; padding:11px; border-radius:8px; background:var(--ar-surface); color:var(--ar-text); }
@@ -2058,10 +1875,6 @@ ${items}
       .ar-tab.active { background:var(--ar-brand); color:#fff; }
       .ar-list { padding: 0 12px; }
       .ar-card { background:var(--ar-card-bg); border-radius:10px; padding:12px; margin-bottom:10px; color:var(--ar-text); }
-      .ar-shelf { display:grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap:16px; padding: 4px 12px 16px; }
-      .ar-shelf-item { display:flex; flex-direction:column; align-items:center; gap:8px; cursor:pointer; }
-      .ar-shelf-art-wrap { position:relative; width:100%; }
-      .ar-shelf-art { width:100%; aspect-ratio:1/1; border-radius:12px; object-fit:cover; background:var(--ar-placeholder-bg); display:block; }
       .ar-new-badge { position:absolute; top:-4px; right:-4px; width:13px; height:13px; border-radius:50%; background:var(--ar-badge); border:2px solid var(--ar-bg); }
       .ar-reorder-overlay { position:absolute; top:4px; right:4px; z-index:1; }
       .ar-reorder-overlay button { width:26px; height:26px; border-radius:50%; background:rgba(0,0,0,0.55); color:#fff; border:none; font-size:13px; line-height:1; display:flex; align-items:center; justify-content:center; padding:0; }
@@ -2069,7 +1882,6 @@ ${items}
       .ar-drag-handle:active { cursor:grabbing; }
       .ar-dragging { opacity:.85; box-shadow:0 8px 24px rgba(0,0,0,0.4); }
       .ar-drag-placeholder { border:2px dashed var(--ar-placeholder-bg); border-radius:10px; background:var(--ar-surface); }
-      .ar-shelf-title { font-size:14px; text-align:center; line-height:1.35; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; color:var(--ar-text); }
       .ar-view-toggle { display:flex; gap:8px; padding:4px 12px 12px; justify-content:flex-end; }
       .ar-view-btn { background:var(--ar-surface); border:none; color:var(--ar-text-muted); border-radius:8px; width:34px; height:34px; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
       .ar-view-btn svg { width:16px; height:16px; }
@@ -2138,11 +1950,6 @@ ${items}
       .ar-icon-btn { background:var(--ar-accent, var(--ar-brand)); border:none; color:#fff; border-radius:50%; width:36px; height:36px; flex-shrink:0; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 8px var(--ar-shadow); }
       .ar-icon-btn svg { width:16px; height:16px; }
       .ar-skip-btn { background:var(--ar-surface-2); border:none; color:var(--ar-text); border-radius:16px; padding:6px 10px; font-size:11px; flex-shrink:0; }
-      .ar-recent-row { display:flex; gap:8px; overflow-x:auto; padding:0 12px 10px; }
-      .ar-chip { display:flex; align-items:center; gap:6px; flex-shrink:0; background:var(--ar-surface); color:var(--ar-text); border:none; border-radius:16px; padding:4px 10px 4px 4px; font-size:12px; max-width:160px; }
-      .ar-chip-art { width:24px; height:24px; border-radius:50%; object-fit:cover; background:var(--ar-placeholder-bg); flex-shrink:0; }
-      .ar-chip .ar-station-icon svg { width:14px; height:14px; }
-      .ar-chip-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       .ar-ep-show { font-size:11px; color:var(--ar-text-muted-2); }
       .ar-player-row3 { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
       .ar-skip-btn.ar-on { background:var(--ar-accent, var(--ar-brand)); color:#fff; }
@@ -2152,10 +1959,6 @@ ${items}
       .ar-sheet-empty { font-size:13px; color:var(--ar-text-muted); padding:6px 0; line-height:1.45; }
       .ar-check-verdict { font-size:14px; line-height:1.45; color:var(--ar-text); margin-bottom:10px; }
       .ar-check-details { font-size:11px; line-height:1.4; color:var(--ar-text-muted); white-space:pre-wrap; word-break:break-all; margin:0; font-family:ui-monospace, monospace; }
-      .ar-q-row { display:flex; align-items:center; gap:6px; padding:6px 0; border-bottom:1px solid var(--ar-surface-2); }
-      .ar-q-title { flex:1; min-width:0; font-size:13px; color:var(--ar-text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-      .ar-q-btn { background:var(--ar-surface-2); border:none; color:var(--ar-text); border-radius:8px; width:32px; height:32px; font-size:13px; flex-shrink:0; }
-      .ar-q-btn:disabled { opacity:.35; }
       .ar-seek-row { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--ar-text-muted); }
       .ar-seek-track { position:relative; flex:1; height:20px; display:flex; align-items:center; touch-action:none; cursor:pointer; }
       .ar-seek-bg { position:absolute; left:0; right:0; height:4px; border-radius:2px; background:var(--ar-placeholder-bg); }
@@ -2207,11 +2010,10 @@ ${items}
       .ar-np-closing { animation:ar-np-shrink .18s ease-in forwards; pointer-events:none; }
       @media (prefers-reduced-motion: reduce) { .ar-np-opening, .ar-np-closing { animation:none; } }
       @media (hover: hover) {
-        .ar-shelf-item:hover .ar-shelf-art, .ar-small-grid-item:hover .ar-small-grid-art { filter: brightness(1.12); }
-        .ar-shelf-item:hover .ar-shelf-title { color: var(--ar-brand); }
+        .ar-small-grid-item:hover .ar-small-grid-art { filter: brightness(1.12); }
         .ar-card:hover { filter: brightness(1.08); }
         .ar-btn:hover, .ar-row-play-btn:hover, .ar-icon-btn:hover, .ar-tab:not(.active):hover, .ar-view-btn:not(.active):hover { filter: brightness(1.15); cursor: pointer; }
-        .ar-shelf-item, .ar-small-grid-item, .ar-card { cursor: pointer; }
+        .ar-small-grid-item, .ar-card { cursor: pointer; }
       }
     `;
     const style = document.createElement('style');
@@ -2343,13 +2145,12 @@ ${items}
   function viewOptions() { // built lazily: the icon constants are defined further down
     return [
       { id: 'list', label: 'List', icon: ICON_VIEW_LIST },
-      { id: 'big-grid', label: 'Big covers', icon: ICON_VIEW_BIG_GRID },
       { id: 'small-grid', label: 'Small covers', icon: ICON_VIEW_SMALL_GRID },
       { id: 'grid-4', label: '4 per row', icon: ICON_VIEW_GRID4 },
     ];
   }
 
-  // One tap = next layout (List -> Big covers -> Small covers -> 4 per row -> List ...)
+  // One tap = next layout (List -> Small covers -> 4 per row -> List ...)
   function makeViewButton(current, onPick) {
     const opts = viewOptions();
     const i = Math.max(0, opts.findIndex((o) => o.id === current));
@@ -2458,25 +2259,16 @@ ${items}
     item.querySelector('.ar-drag-handle').addEventListener('pointerdown', (e) => startDragReorder(e, item, container, applyOrder));
   }
 
-  // Cover tiles for Library and Radio: small grid, 4 per row, or big titled shelf.
+  // Cover tiles for Library and Radio: small grid or 4 per row. The title shows on hover (desktop).
   // items: [{ id, title, artwork, artworkCached, hasNew }]
   function buildCoverView(layout, items, { reorder, applyOrder, onOpen, fixArt }) {
-    const big = layout === 'big-grid';
-    const container = el(big ? '<div class="ar-shelf"></div>' : '<div class="ar-small-grid' + (layout === 'grid-4' ? ' ar-grid-4' : '') + '"></div>');
+    const container = el('<div class="ar-small-grid' + (layout === 'grid-4' ? ' ar-grid-4' : '') + '"></div>');
     const overlay = reorder ? '<span class="ar-reorder-overlay"><button class="ar-drag-handle" title="Drag to reorder">\u283F</button></span>' : '';
     items.forEach((it) => {
       const src = it.artworkCached || it.artwork || '';
       const badge = it.hasNew ? '<span class="ar-new-badge"></span>' : '';
-      const item = el(big ? `
-        <div class="ar-shelf-item">
-          <div class="ar-shelf-art-wrap">
-            <img class="ar-shelf-art" src="${esc(src)}" loading="lazy" decoding="async">
-            ${badge}
-            ${overlay}
-          </div>
-          <span class="ar-shelf-title" dir="auto">${esc(it.title)}</span>
-        </div>` : `
-        <div class="ar-small-grid-item">
+      const item = el(`
+        <div class="ar-small-grid-item" title="${esc(it.title)}">
           <img class="ar-small-grid-art" src="${esc(src)}" loading="lazy" decoding="async">
           ${badge}
           ${overlay}
@@ -2557,10 +2349,7 @@ ${items}
           </div>
         </div>
         <button class="ar-menu-item" id="ar-auto-next">${feed.autoNext === false ? 'Auto-play next episode: Off' : 'Auto-play next episode: On'}</button>
-        <button class="ar-menu-item" id="ar-mark-all-played">Mark all as played</button>
-        <button class="ar-menu-item" id="ar-mark-all-unplayed">Mark all as unplayed</button>
         <button class="ar-menu-item" id="ar-share-show" style="${feed.local ? 'display:none;' : ''}">Share</button>
-        <button class="ar-menu-item" id="ar-reload-file" style="${feed.local ? '' : 'display:none;'}">Reload from file</button>
         <button class="ar-menu-item ar-menu-item-danger" id="ar-remove-show">Remove show</button>
       </div>`);
     toprow.querySelector('.ar-menu-btn').onclick = () => {
@@ -2577,30 +2366,7 @@ ${items}
       saveFeeds();
       e.target.textContent = feed.autoNext === false ? 'Auto-play next episode: Off' : 'Auto-play next episode: On';
     };
-    const markAll = (played, question) => {
-      if (!confirm(question)) return;
-      feed.episodes.forEach((ep) => {
-        if (played) state.played[ep.url] = true; else delete state.played[ep.url];
-        delete state.progress[ep.url];
-        forgetPositionNote(ep.url);
-      });
-      storeSet('aerial_played', state.played);
-      storeSet('aerial_progress', state.progress);
-      render();
-    };
-    menu.querySelector('#ar-mark-all-played').onclick = () => markAll(true, 'Mark all ' + feed.episodes.length + ' episodes of this show as played?');
-    menu.querySelector('#ar-mark-all-unplayed').onclick = () => markAll(false, 'Mark all episodes of this show as unplayed? Saved positions are cleared too.');
     menu.querySelector('#ar-share-show').onclick = () => shareShow(feed);
-    menu.querySelector('#ar-reload-file').onclick = () => {
-      const picker = document.createElement('input');
-      picker.type = 'file';
-      picker.accept = '.xml,.rss,text/xml';
-      picker.onchange = () => {
-        const file = picker.files[0];
-        if (file) reloadFeedFromFile(feed, file).catch((e) => alert('Reload failed: ' + e.message));
-      };
-      picker.click();
-    };
     menu.querySelector('#ar-remove-show').onclick = () => {
       if (confirm('Remove \u201C' + feed.title + '\u201D and its episodes from Aerial?')) removeFeed(feed.id);
     };
@@ -2659,8 +2425,6 @@ ${items}
             <div class="ar-ep-menu" style="display:none;">
               <button class="ar-menu-item" data-act="share">Share</button>
               <button class="ar-menu-item" data-act="download">Download</button>
-              <button class="ar-menu-item" data-act="next">Play next</button>
-              <button class="ar-menu-item" data-act="queue">Add to queue</button>
               <button class="ar-menu-item" data-act="check">Check this episode</button>
             </div>
           </div>`);
@@ -2679,23 +2443,6 @@ ${items}
         };
         const act = (name) => wrap.querySelector('[data-act="' + name + '"]');
         act('share').onclick = () => shareEpisode(ep);
-        const nextBtn = act('next');
-        const queueAddBtn = act('queue');
-        const flashLabel = (btn, label) => {
-          const old = btn.textContent;
-          btn.textContent = label;
-          setTimeout(() => { btn.textContent = old; }, 1200);
-        };
-        const queueOrPlay = (atFront, btn, doneLabel) => {
-          if (!state.nowPlaying) { // nothing loaded — just start it
-            playEpisode(ep, feed);
-            return;
-          }
-          queueEpisode(ep, feed, atFront);
-          flashLabel(btn, doneLabel);
-        };
-        nextBtn.onclick = () => queueOrPlay(true, nextBtn, 'Queued next \u2713');
-        queueAddBtn.onclick = () => queueOrPlay(false, queueAddBtn, 'Added \u2713');
         act('check').onclick = () => checkEpisode(ep, feed);
         const dlBtn = act('download');
         dlBtn.onclick = () => {
@@ -2778,33 +2525,6 @@ ${items}
     return state.radioFavOnly ? favs : favs.concat(state.radios.filter((r) => !r.fav)); // favorites pinned to the top
   }
 
-  let recentRowEl = null;
-  function fillRecentRow() {
-    if (!recentRowEl || !recentRowEl.isConnected) return;
-    recentRowEl.innerHTML = '';
-    const stations = state.recentStations.map((id) => state.radios.find((r) => r.id === id)).filter(Boolean);
-    recentRowEl.style.display = stations.length && !state.radioReorderMode ? 'flex' : 'none';
-    stations.forEach((r) => {
-      const chip = el('<button class="ar-chip"><img class="ar-chip-art"><span class="ar-chip-name"></span></button>');
-      const chipName = chip.querySelector('.ar-chip-name');
-      chipName.textContent = r.name;
-      chipName.dir = 'auto';
-      const img = chip.querySelector('.ar-chip-art');
-      img.src = r.artworkCached || r.artwork || '';
-      applyStationArt(img, r.artwork);
-      chip.onclick = stationPlayHandler(r);
-      recentRowEl.appendChild(chip);
-    });
-  }
-
-  function noteRecentStation(url) {
-    const st = state.radios.find((r) => r.url === url || (r.altUrls || []).includes(url));
-    if (!st) return;
-    state.recentStations = [st.id, ...state.recentStations.filter((id) => id !== st.id)].slice(0, 6);
-    storeSet('aerial_recent_stations', state.recentStations);
-    fillRecentRow();
-  }
-
   function renderRadioViewToggle() {
     const toggle = el(`
       <div class="ar-view-toggle">
@@ -2831,9 +2551,6 @@ ${items}
 
   function renderRadios() {
     renderRadioViewToggle();
-    recentRowEl = el('<div class="ar-recent-row"></div>');
-    listEl.appendChild(recentRowEl);
-    fillRecentRow();
     if (state.radioFavOnly && !state.radioReorderMode && !state.radios.some((r) => r.fav)) {
       listEl.appendChild(el('<div class="ar-sheet-empty" style="padding:8px 14px;">No favorites yet. Open a station\u2019s \u22EE menu in list view and choose \u201CAdd to favorites\u201D.</div>'));
       return;
@@ -2843,7 +2560,7 @@ ${items}
       listEl.appendChild(radioViewCache.el);
       return;
     }
-    const container = (state.radioView === 'list' || !['small-grid', 'grid-4', 'big-grid'].includes(state.radioView)) ? buildRadioListView()
+    const container = (state.radioView === 'list' || !['small-grid', 'grid-4'].includes(state.radioView)) ? buildRadioListView()
       : buildCoverView(state.radioView, visibleRadios().map((r) => ({ id: r.id, title: (r.fav ? '\u2605 ' : '') + r.name, artwork: r.artwork, artworkCached: r.artworkCached, station: r })),
         { reorder: state.radioReorderMode, applyOrder: applyRadioOrder, onOpen: (it) => stationPlayHandler(it.station)(), fixArt: applyStationArt });
     radioViewCache = { fingerprint: fp, el: container };
@@ -2880,7 +2597,6 @@ ${items}
             <div class="ar-skip-settings">
               <label>Skip start <input type="number" min="0" class="ar-skip-input" data-act="skip-start" value="${r.skipStart || 0}"> s</label>
             </div>
-            <button class="ar-menu-item" data-act="rename">Rename</button>
             <button class="ar-menu-item" data-act="fav">${r.fav ? 'Remove from favorites' : 'Add to favorites'}</button>
             <button class="ar-menu-item" data-act="alt">${(r.altUrls && r.altUrls.length) ? 'Change backup stream' : 'Add backup stream'}</button>
             <button class="ar-menu-item" data-act="cover">${r.artwork ? 'Change cover' : 'Add cover'}</button>
@@ -2910,20 +2626,6 @@ ${items}
             render();
             cacheStationArtwork(r).catch(() => {});
           }
-        };
-        act('rename').onclick = () => {
-          const name = prompt('Station name:', r.name);
-          if (name === null || !name.trim()) return; // cancelled or left empty: keep the current name
-          r.name = name.trim();
-          saveRadios();
-          const np = state.nowPlaying;
-          if (np && np.kind === 'radio' && np.url === r.url) { // keep the player and notification in step
-            np.title = r.name;
-            storeSet('aerial_now_playing', np);
-            updateMediaSessionMetadata(np);
-            renderPlayerShell();
-          }
-          render();
         };
         act('fav').onclick = () => {
           r.fav = !r.fav;
@@ -3061,24 +2763,16 @@ ${items}
       elElapsed = elDuration = elSeekFill = null;
     }
 
-    const row3 = el('<div class="ar-player-row3"></div>');
     if (np.kind === 'podcast') {
+      const row3 = el('<div class="ar-player-row3"></div>');
       speedBtn = el('<button class="ar-skip-btn" title="Playback speed"></button>');
       speedBtn.onclick = cycleSpeed;
       row3.appendChild(speedBtn);
+      playerEl.appendChild(row3);
     } else {
       speedBtn = null;
     }
-    sleepBtn = el('<button class="ar-skip-btn" title="Sleep timer"></button>');
-    sleepBtn.onclick = openSleepSheet;
-    row3.appendChild(sleepBtn);
-    queueBtn = el('<button class="ar-skip-btn" title="Up next"></button>');
-    queueBtn.onclick = openQueueSheet;
-    row3.appendChild(queueBtn);
-    playerEl.appendChild(row3);
     updateSpeedLabel();
-    updateSleepButton();
-    updateQueueButton();
 
     updatePlayerProgress();
     if (npOpen) buildNowPlayingView(np);
@@ -3086,8 +2780,8 @@ ${items}
 
   /* ---------- Now Playing view (full screen; opens from the cover or title in the bar) ----------
      While it is open it covers the bar, so instead of keeping two sets of controls in step, the
-     player's live references (play button, seek bar, time labels, status line, speed / effects /
-     sleep / queue buttons) are simply pointed at the view's elements. renderPlayerShell() always
+     player's live references (play button, seek bar, time labels, status line, speed button)
+     are simply pointed at the view's elements. renderPlayerShell() always
      rebuilds the bar first, which points them back when the view is closed. */
   let npEl = null, npOpen = false, accentColor = '#3a6df0';
 
@@ -3193,16 +2887,12 @@ ${items}
       return b;
     };
     speedBtn = isPodcast ? addExtra('Playback speed', cycleSpeed) : null;
-    sleepBtn = addExtra('Sleep timer', openSleepSheet);
-    queueBtn = addExtra('Up next', openQueueSheet);
 
     (playerEl.parentNode || document.body).appendChild(npEl); // inside the app root, so theme colours apply
     if (!np.artwork && !cached) noArt(); // needs the image to be in the page already
     setupMarquee(q('.ar-title-marquee-track'), q('.ar-np-title'), fixMojibake(np.title));
     updateStationStatusLine();
     updateSpeedLabel();
-    updateSleepButton();
-    updateQueueButton();
     updatePlayerProgress();
   }
 
@@ -3278,7 +2968,6 @@ ${items}
   const ICON_VIEW_LIST = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="18" x2="20" y2="18"></line></svg>';
   const ICON_VIEW_SMALL_GRID = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="4" height="4"></rect><rect x="10" y="3" width="4" height="4"></rect><rect x="17" y="3" width="4" height="4"></rect><rect x="3" y="10" width="4" height="4"></rect><rect x="10" y="10" width="4" height="4"></rect><rect x="17" y="10" width="4" height="4"></rect><rect x="3" y="17" width="4" height="4"></rect><rect x="10" y="17" width="4" height="4"></rect><rect x="17" y="17" width="4" height="4"></rect></svg>';
   const ICON_VIEW_GRID4 = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="9" width="4" height="6" rx="1"></rect><rect x="7.5" y="9" width="4" height="6" rx="1"></rect><rect x="13" y="9" width="4" height="6" rx="1"></rect><rect x="18.5" y="9" width="4" height="6" rx="1"></rect></svg>';
-  const ICON_VIEW_BIG_GRID = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="1.5"></rect><rect x="13" y="3" width="8" height="8" rx="1.5"></rect><rect x="3" y="13" width="8" height="8" rx="1.5"></rect><rect x="13" y="13" width="8" height="8" rx="1.5"></rect></svg>';
   const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>';
   const ICON_CHEVRON_DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
   const ICON_NEXT = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5v14l10-7z"></path><rect x="17" y="5" width="2.5" height="14" rx="1"></rect></svg>';
@@ -3379,8 +3068,6 @@ ${items}
           <input id="ar-feed-input" placeholder="Paste RSS feed URL">
           <button class="ar-btn" id="ar-add-feed">Add</button>
         </div>
-        <button class="ar-btn" id="ar-add-feed-file" style="width:100%;margin-top:8px;">Load RSS from file instead</button>
-        <input type="file" id="ar-feed-file" accept=".xml,.rss,text/xml" style="display:none;">
       </div>`);
     podcastsGroup.body.appendChild(section1);
     section1.querySelector('#ar-add-feed').onclick = () => {
@@ -3390,10 +3077,6 @@ ${items}
       addFeed(url).catch((e) => alert('Failed to load feed: ' + e.message));
       input.value = '';
     };
-    bindFilePicker(section1.querySelector('#ar-add-feed-file'), section1.querySelector('#ar-feed-file'), (file, input) => {
-      addFeedFromFile(file).catch((e) => alert('Failed to load file: ' + e.message));
-      input.value = '';
-    });
 
     const section2 = el(`
       <div class="ar-settings-section">
@@ -3488,26 +3171,6 @@ ${items}
         if (state.lite) state.feeds.forEach((f) => trimNotes(f.episodes));
         applyTheme();
         if (state.nowPlaying) { if (state.lite) setAccent('#3a6df0'); renderPlayerShell(); refineNowPlayingVisuals(state.nowPlaying); }
-        render();
-      };
-    });
-
-    const themeSection = el(`
-      <div class="ar-settings-section">
-        <div class="ar-settings-label">Theme</div>
-        <div class="ar-theme-toggle">
-          <button class="ar-theme-btn" data-theme="dark">Dark</button>
-          <button class="ar-theme-btn" data-theme="light">Light</button>
-          <button class="ar-theme-btn" data-theme="auto">Auto</button>
-        </div>
-      </div>`);
-    generalGroup.body.appendChild(themeSection);
-    themeSection.querySelectorAll('.ar-theme-btn').forEach((btn) => {
-      if (btn.dataset.theme === state.theme) btn.classList.add('active');
-      btn.onclick = () => {
-        state.theme = btn.dataset.theme;
-        storeSet('aerial_theme', state.theme);
-        applyTheme();
         render();
       };
     });
@@ -3670,13 +3333,8 @@ ${items}
   function applyTheme() {
     const root = document.getElementById('aerial-app');
     if (!root) return;
-    let effective = state.theme;
-    if (effective === 'auto') {
-      effective = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
-    }
-    root.classList.toggle('ar-theme-light', effective === 'light');
     root.classList.toggle('ar-lite', state.lite);
-    const bg = effective === 'light' ? '#f5f5f7' : '#0b0b0d';
+    const bg = '#0b0b0d';
     document.documentElement.style.background = bg;
     document.body.style.background = bg;
   }
@@ -3807,24 +3465,19 @@ ${items}
     ensurePageChrome();
     registerServiceWorker();
     await takeOverFromUserscript();
-    // Start every storage read at once (each is its own storage request);
-    // only the theme is needed to draw the empty page, so that is awaited first.
-    const themeRead = storeGet('aerial_theme', 'dark');
+    // Start every storage read at once (each is its own storage request).
     const dataRead = Promise.all([
       loadFeeds(),
       storeGet('aerial_radios', []),
       storeGet('aerial_played', {}),
       storeGet('aerial_progress', {}),
-      storeGet('aerial_library_view', 'big-grid'),
+      storeGet('aerial_library_view', 'small-grid'),
       storeGet('aerial_radio_view', 'list'),
       storeGet('aerial_now_playing', null),
-      storeGet('aerial_queue', []),
-      storeGet('aerial_recent_stations', []),
       storeGet('aerial_library_sort', 'manual'),
       storeGet('aerial_lite', false),
       storeGet('aerial_proxy', ''),
     ]);
-    state.theme = await themeRead;
     injectStyles();
     const root = document.createElement('div');
     root.id = 'aerial-app';
@@ -3841,25 +3494,14 @@ ${items}
     listEl = document.getElementById('ar-list');
     playerEl = document.getElementById('ar-player');
     applyTheme();
-    if (window.matchMedia) {
-      try {
-        window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
-          if (state.theme === 'auto') applyTheme();
-        });
-      } catch (e) { /* older browsers may not support this listener form */ }
-    }
-
-    let [feeds, radios, played, progress, libraryView, radioView, nowPlaying, queue, recentStations, librarySort, lite, proxy] = await dataRead;
+    let [feeds, radios, played, progress, libraryView, radioView, nowPlaying, librarySort, lite, proxy] = await dataRead;
     state.proxy = proxy || '';
     state.lite = !!lite;
     applyTheme();
     state.librarySort = SORT_OPTIONS.some((o) => o.id === librarySort) ? librarySort : 'manual';
-    // Local audiobooks/music (0.56-0.59) are gone: forget the file that was playing and its queue entries.
+    // Local audiobooks/music (0.56-0.59) are gone: forget the file that was playing.
     if (nowPlaying && nowPlaying.kind === 'local') { nowPlaying = null; storeDelete('aerial_now_playing'); }
-    if (Array.isArray(queue) && queue.some((q) => q.localId)) { queue = queue.filter((q) => !q.localId); storeSet('aerial_queue', queue); }
     removeOldData(played, progress);
-    state.recentStations = Array.isArray(recentStations) ? recentStations : [];
-    state.queue = Array.isArray(queue) ? queue : [];
     state.feeds = Array.isArray(feeds) ? feeds : [];
     ensureFeedIds();
     if (state.lite) state.feeds.forEach((f) => trimNotes(f.episodes));
@@ -3871,8 +3513,10 @@ ${items}
     state.played = played || {};
     state.progress = progress || {};
     takeOverPositionNote();
-    state.libraryView = libraryView;
-    state.radioView = radioView;
+    // "Big covers" was removed in 1.1: those layouts become small covers.
+    const fixView = (v, key) => { if (v !== 'big-grid') return v; storeSet(key, 'small-grid'); return 'small-grid'; };
+    state.libraryView = fixView(libraryView, 'aerial_library_view');
+    state.radioView = fixView(radioView, 'aerial_radio_view');
 
     // Restore the last player state, paused (avoids autoplay blocks). preload='metadata' fetches only the
     // duration; the loadedmetadata handler then seeks to the saved position so the seek bar is right immediately.
@@ -3914,7 +3558,8 @@ ${items}
     };
     dropLocal(played, 'aerial_played');
     dropLocal(progress, 'aerial_progress');
-    const dropKeys = (keys) => (keys || []).forEach((k) => { if (/^aerial_(local|lcover_)/.test(k)) storeDelete(k); });
+    // also the saved data of features removed in 1.1: queue, recent stations, theme choice
+    const dropKeys = (keys) => (keys || []).forEach((k) => { if (/^aerial_(local|lcover_|queue$|recent_stations$|theme$)/.test(k)) storeDelete(k); });
     kvKeys().then(dropKeys).catch(() => {});
     try {
       if (window.indexedDB && indexedDB.databases) {
