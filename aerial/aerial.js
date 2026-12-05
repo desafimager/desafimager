@@ -5,7 +5,7 @@
 
 (function () {
   'use strict';
-  const AERIAL_VERSION = '1.1.0';
+  const AERIAL_VERSION = '1.2.0';
 
   /* ---------- storage: this page's IndexedDB ('aerial' database, one record per saved value) ---------- */
   // Every saved value (the list of shows, each show's episodes, positions, settings) is its own record, so
@@ -1868,6 +1868,12 @@ ${items}
         font-family: -apple-system, system-ui, sans-serif; background:var(--ar-bg); color:var(--ar-text); min-height:100vh; padding-bottom:140px; box-sizing:border-box;
         max-width:1100px; margin:0 auto;
       }
+      #aerial-app.ar-theme-light {
+        --ar-bg:#f5f5f7; --ar-bg-alt:#ffffff; --ar-card-bg:#ffffff; --ar-surface:#ececef; --ar-surface-2:#e2e2e6;
+        --ar-placeholder-bg:#d8d8dc; --ar-text:#1a1a1e; --ar-text-muted:#6b6b70; --ar-text-muted-2:#85858a;
+        --ar-text-faint:#9a9aa0; --ar-danger:#d92d2d; --ar-badge:#e0393f;
+        --ar-now-playing-bg:rgba(58,109,240,0.12); --ar-now-playing-text:#2a52c7; --ar-shadow:rgba(0,0,0,0.15);
+      }
       #aerial-app * { box-sizing: border-box; }
       .ar-tabs { display:flex; align-items:center; gap:8px; padding:12px; position:sticky; top:0; background:var(--ar-bg); z-index:2; }
       .ar-tab { position:relative; flex:1; display:flex; align-items:center; justify-content:center; padding:11px; border-radius:8px; background:var(--ar-surface); color:var(--ar-text); }
@@ -3330,13 +3336,21 @@ ${items}
   }
 
   /* ---------- boot ---------- */
+  // Dark or light, following the device's own setting (changes while the app is open are picked up too).
+  const lightQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
   function applyTheme() {
     const root = document.getElementById('aerial-app');
     if (!root) return;
+    const light = !!(lightQuery && lightQuery.matches);
+    root.classList.toggle('ar-theme-light', light);
     root.classList.toggle('ar-lite', state.lite);
-    const bg = '#0b0b0d';
+    const bg = light ? '#f5f5f7' : '#0b0b0d';
     document.documentElement.style.background = bg;
     document.body.style.background = bg;
+  }
+  if (lightQuery) {
+    try { lightQuery.addEventListener('change', applyTheme); }
+    catch (e) { try { lightQuery.addListener(applyTheme); } catch (e2) { /* very old browsers: no live switching */ } }
   }
 
   // The app icon as a PNG data URL (PNG favicons work everywhere; SVG ones are ignored by some mobile browsers).
