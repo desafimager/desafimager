@@ -10,14 +10,16 @@
 <link rel="icon" type="image/png" sizes="32x32" href="../icon-32.png">
 <link rel="icon" type="image/x-icon" href="../favicon.ico">
 <link rel="apple-touch-icon" href="../icon-180.png">
-<meta name="theme-color" content="#0b0b0d">
+<meta name="theme-color" content="#0b0b0d" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
 <style>
   html, body { margin: 0; padding: 0; background: #0b0b0d; height: 100%; }
+  @media (prefers-color-scheme: light) { html, body { background: #f5f5f7; } }
 </style>
 </head>
 <body>
 <noscript style="color:#e8e8ea;font-family:system-ui,sans-serif;display:block;padding:24px;">Aerial needs JavaScript.</noscript>
 <!-- the version makes the browser fetch the new script after an update (change it with AERIAL_VERSION) -->
-<script src="aerial.js?v=1.1.0"></script>
+<script src="aerial.js?v=1.2.0"></script>
 </body>
 </html>
