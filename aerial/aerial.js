@@ -5,7 +5,7 @@
 
 (function () {
   'use strict';
-  const AERIAL_VERSION = '1.3.0';
+  const AERIAL_VERSION = '1.4.0';
 
   /* ---------- storage: this page's IndexedDB ('aerial' database, one record per saved value) ---------- */
   // Every saved value (the list of shows, each show's episodes, positions, settings) is its own record, so
@@ -1908,6 +1908,10 @@ ${items}
       .ar-small-grid.ar-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap:10px; }
       .ar-small-grid-item { position:relative; cursor:pointer; }
       .ar-small-grid-art { width:100%; aspect-ratio:1/1; border-radius:8px; object-fit:cover; background:var(--ar-placeholder-bg); display:block; }
+      /* desktop (mouse): one medium cover size, between the phone's small covers and 4 per row */
+      @media (hover: hover) and (pointer: fine) {
+        .ar-small-grid, .ar-small-grid.ar-grid-4 { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap:14px; }
+      }
       .ar-now-playing { background: var(--ar-now-playing-bg); border-radius:8px; }
       .ar-now-playing .ar-ep-title { color:var(--ar-now-playing-text); font-weight:600; }
       .ar-card.ar-now-playing { background: var(--ar-now-playing-bg); }
@@ -2159,7 +2163,16 @@ ${items}
   }
 
   /* ---------- one button for choosing the library / radio layout ---------- */
+  // A desktop browser (mouse pointer) has one medium cover size instead of "Small covers" and "4 per row".
+  const isDesktop = () => !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+
   function viewOptions() { // built lazily: the icon constants are defined further down
+    if (isDesktop()) {
+      return [
+        { id: 'list', label: 'List', icon: ICON_VIEW_LIST },
+        { id: 'small-grid', label: 'Covers', icon: ICON_VIEW_SMALL_GRID },
+      ];
+    }
     return [
       { id: 'list', label: 'List', icon: ICON_VIEW_LIST },
       { id: 'small-grid', label: 'Small covers', icon: ICON_VIEW_SMALL_GRID },
@@ -2167,9 +2180,10 @@ ${items}
     ];
   }
 
-  // One tap = next layout (List -> Small covers -> 4 per row -> List ...)
+  // One tap = next layout (List -> Small covers -> 4 per row -> List ...; on desktop List <-> Covers)
   function makeViewButton(current, onPick) {
     const opts = viewOptions();
+    if (current === 'grid-4' && !opts.some((o) => o.id === 'grid-4')) current = 'small-grid'; // shown as Covers on desktop
     const i = Math.max(0, opts.findIndex((o) => o.id === current));
     const cur = opts[i];
     const next = opts[(i + 1) % opts.length];
