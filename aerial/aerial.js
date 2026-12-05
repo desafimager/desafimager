@@ -5,7 +5,7 @@
 
 (function () {
   'use strict';
-  const AERIAL_VERSION = '1.2.0';
+  const AERIAL_VERSION = '1.3.0';
 
   /* ---------- storage: this page's IndexedDB ('aerial' database, one record per saved value) ---------- */
   // Every saved value (the list of shows, each show's episodes, positions, settings) is its own record, so
@@ -500,7 +500,8 @@
     let changed = false;
     if (!sameEpisodes(feed.episodes, parsed.episodes)) {
       const existingUrls = new Set(feed.episodes.map((e) => e.url));
-      if (parsed.episodes.some((e) => !existingUrls.has(e.url))) feed.hasNew = true;
+      // a show with no stored list (just restored from a backup) gets its list, not a "new" dot
+      if (feed.episodes.length && parsed.episodes.some((e) => !existingUrls.has(e.url))) feed.hasNew = true;
       feed.episodes = parsed.episodes;
       saveShow(feed);
       changed = true;
@@ -667,11 +668,18 @@ ${items}
     return list.map(({ artworkCached, artworkCachedFor, ...rest }) => rest);
   }
 
+  // The backup keeps the shows and their settings, not their episode lists (with all the show notes these
+  // are most of the size): a restore reads every feed again. What was remembered about the last read goes
+  // too, so that read is a full one.
+  function showsForBackup() {
+    return withoutCachedCovers(state.feeds).map(({ episodes, etag, lastModified, fingerprint, readAt, ...rest }) => rest);
+  }
+
   function exportBackup() {
     const backup = {
       version: 1,
       exportedAt: new Date().toISOString(),
-      feeds: withoutCachedCovers(state.feeds),
+      feeds: showsForBackup(),
       radios: withoutCachedCovers(state.radios),
       played: state.played,
       progress: state.progress,
@@ -700,6 +708,9 @@ ${items}
     render();
     cacheAllFeedArtwork().catch(() => {}); // covers were left out of the backup; fetch them again
     cacheAllStationArtwork().catch(() => {});
+    // backups from 1.3 on have no episode lists: read the feeds now (older backups have them, and a
+    // normal check is enough)
+    if (state.feeds.some((f) => !f.episodes.length)) refreshAllFeeds().catch(() => {});
   }
 
   function addRadio(name, url, artwork, altUrl) {
