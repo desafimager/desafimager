@@ -5,7 +5,7 @@
 
 (function () {
   'use strict';
-  const AERIAL_VERSION = '1.6.0';
+  const AERIAL_VERSION = '1.7.0';
 
   /* ---------- storage: this page's IndexedDB ('aerial' database, one record per saved value) ---------- */
   // Every saved value (the list of shows, each show's episodes, positions, settings) is its own record, so
@@ -237,12 +237,12 @@
   // One GET through the userscript manager (no CORS limits). Resolves with the response on a 2xx status.
   /* ---------- network: through the Aerial helper, directly, or through your own proxy ----------
      A web page may only read answers from servers that allow it (CORS), and most podcast feeds, covers
-     and radio status pages do not. The Aerial helper userscript (Tampermonkey) makes such requests for
+     and radio status pages do not. The Groovy helper userscript (Tampermonkey) makes such requests for
      the page. Without it, the server is tried directly and then, if one is set in Settings, your proxy.
      Playing audio needs none of this: the browser's player may load audio from anywhere. */
   // The error for servers that refuse web pages, when neither the helper nor a proxy can step in.
   function helperNeeded() {
-    const err = new Error('this server does not let web pages read it. Install the Aerial helper in Tampermonkey, or set a proxy in Settings → Connection.');
+    const err = new Error('this server does not let web pages read it. Install the helper (the “Groovy” script in Tampermonkey), or set a proxy in Settings → Connection.');
     err.needsHelper = true;
     return err;
   }
@@ -648,12 +648,12 @@
     const items = state.feeds.filter((f) => !f.local).map((f) => `<outline text="${esc(f.title)}" title="${esc(f.title)}" type="rss" xmlUrl="${esc(f.url)}"/>`).join('\n');
     const opml = `<?xml version="1.0" encoding="UTF-8"?>
 <opml version="2.0">
-<head><title>Aerial Subscriptions</title></head>
+<head><title>Groovy Subscriptions</title></head>
 <body>
 ${items}
 </body>
 </opml>`;
-    saveBlob(new Blob([opml], { type: 'text/x-opml' }), 'aerial-subscriptions-' + today() + '.opml');
+    saveBlob(new Blob([opml], { type: 'text/x-opml' }), 'groovy-subscriptions-' + today() + '.opml');
   }
 
   async function downloadEpisodeAudio(ep) {
@@ -686,13 +686,13 @@ ${items}
       played: state.played,
       progress: state.progress,
     };
-    saveBlob(new Blob([JSON.stringify(backup)], { type: 'application/json' }), 'aerial-backup-' + today() + '.json'); // compact, no indentation
+    saveBlob(new Blob([JSON.stringify(backup)], { type: 'application/json' }), 'groovy-backup-' + today() + '.json'); // compact, no indentation
   }
 
   async function importBackup(file) {
     const text = await file.text();
     const backup = JSON.parse(text);
-    if (!backup || !Array.isArray(backup.feeds)) throw new Error('Not a valid Aerial backup file');
+    if (!backup || !Array.isArray(backup.feeds)) throw new Error('Not a valid Groovy backup file');
     const replacedIds = state.feeds.map((f) => f.id);
     state.feeds = backup.feeds || [];
     ensureFeedIds();
@@ -749,7 +749,7 @@ ${items}
   }
 
   async function searchStations(query) {
-    const data = await fetchJson('https://de1.api.radio-browser.info/json/stations/search?limit=25&hidebroken=true&name=' + encodeURIComponent(query), { 'User-Agent': 'AerialUserscript/1.0' });
+    const data = await fetchJson('https://de1.api.radio-browser.info/json/stations/search?limit=25&hidebroken=true&name=' + encodeURIComponent(query), { 'User-Agent': 'GroovyUserscript/1.0' });
     return (Array.isArray(data) ? data : []).filter((s) => s.url_resolved || s.url).map((s) => ({
       name: fixMojibake(s.name),
       url: s.url_resolved || s.url,
@@ -1034,7 +1034,7 @@ ${items}
       navigator.mediaSession.metadata = new MediaMetadata({
         title: fixMojibake(np.title),
         artist: np.kind === 'radio' ? 'Radio' : 'Podcast',
-        album: 'Aerial',
+        album: 'Groovy',
         artwork: art ? [{ src: art, type: 'image/jpeg' }] : [],
       });
     } catch (e) { /* ignore */ }
@@ -1526,7 +1526,7 @@ ${items}
       const res = await rawRequest(url, { headers: { Range: 'bytes=0-4095' }, responseType: 'arraybuffer', timeout: 20000, probe: true });
       return { status: res.status, headers: res.responseHeaders, finalUrl: res.finalUrl, wholeFile: res.wholeFile, bytes: res.response instanceof ArrayBuffer ? new Uint8Array(res.response).slice(0, 16) : null };
     } catch (e) {
-      if (e.needsHelper) return { error: 'this server does not let web pages read it; the Aerial helper or a proxy is needed for this check' };
+      if (e.needsHelper) return { error: 'this server does not let web pages read it; the helper or a proxy is needed for this check' };
       return { error: /timed out/.test(e.message) ? 'no answer within 20 seconds' : 'network error (no connection, or blocked on the way)' };
     }
   }
@@ -1583,7 +1583,7 @@ ${items}
     add('Episode: ' + ep.title);
     add('Address: ' + ep.url);
     add('Device: ' + navigator.userAgent);
-    if (/^http:/i.test(ep.url)) add('Note: plain http address (Aerial runs on https)');
+    if (/^http:/i.test(ep.url)) add('Note: plain http address (Groovy runs on https)');
 
     const net = await probeServer(ep.url);
     if (net.error) add('Server: ' + net.error);
@@ -1625,8 +1625,8 @@ ${items}
     let verdict;
     const sniffed = net.bytes ? sniff(net.bytes) : '';
     if (browser.ok) verdict = 'This episode loads fine in this browser right now. If it still does not play, the problem may come and go (busy server or connection); tell me what you see.';
-    else if (fixed === 'referrer') verdict = 'Fixed: the server refuses audio requested from another website\u2019s page. Aerial now leaves that out for every episode of this show. Try playing again.';
-    else if (fixed === 'direct') verdict = 'Fixed: this browser\u2019s player is refused at the episode address, but the actual file (where that address leads) plays. For this show Aerial now looks up the actual file before playing. Try playing again.';
+    else if (fixed === 'referrer') verdict = 'Fixed: the server refuses audio requested from another website\u2019s page. Groovy now leaves that out for every episode of this show. Try playing again.';
+    else if (fixed === 'direct') verdict = 'Fixed: this browser\u2019s player is refused at the episode address, but the actual file (where that address leads) plays. For this show Groovy now looks up the actual file before playing. Try playing again.';
     else if (net.error) verdict = 'The server could not be reached from this device (' + net.error + '). It may be down, or blocked on this network.';
     else if (net.status === 401 || net.status === 403) verdict = 'The server refuses this file (HTTP ' + net.status + '). Hosts do this for some regions, browsers or expired private links; the same address can work on another device.';
     else if (net.status === 404 || net.status === 410) verdict = 'The file is no longer on the server (HTTP ' + net.status + '). The show may have removed or moved it.';
@@ -1713,9 +1713,9 @@ ${items}
     add('Station: ' + r.name);
     add('Address: ' + url);
     if (r.altUrls && r.altUrls.length) add('Backup: ' + r.altUrls.join(', '));
-    add('Aerial ' + AERIAL_VERSION + ', helper: ' + (helper.version ? helper.version : 'not found'));
+    add('Groovy ' + AERIAL_VERSION + ', helper: ' + (helper.version ? helper.version : 'not found'));
     add('Device: ' + navigator.userAgent);
-    if (isHttp) add('Note: plain http address; Aerial runs on https, where browsers block it or try https instead');
+    if (isHttp) add('Note: plain http address; Groovy runs on https, where browsers block it or try https instead');
     if (isHls) add('HLS stream (.m3u8); this browser says it can play HLS: ' + (audio.canPlayType('application/vnd.apple.mpegurl') || 'no'));
     if (r.skipStart) add('Skip start: ' + r.skipStart + ' s');
     const np = state.nowPlaying;
@@ -1768,9 +1768,9 @@ ${items}
 
     let verdict;
     const sniffed = net.bytes ? sniff(net.bytes) : '';
-    if (browser.ok) verdict = 'This station plays in this browser right now. If it stays on Buffering in Aerial, copy the report and send it to me.';
-    else if (outside && outside.ok) verdict = 'Found it: the stream plays from a page outside Aerial\u2019s offline cache, but not inside it. Copy the report and send it to me.';
-    else if (fixed === 'https') verdict = 'Fixed: this station also broadcasts on https, which this browser accepts. Aerial now uses the https address. Try playing again.';
+    if (browser.ok) verdict = 'This station plays in this browser right now. If it stays on Buffering in Groovy, copy the report and send it to me.';
+    else if (outside && outside.ok) verdict = 'Found it: the stream plays from a page outside Groovy\u2019s offline cache, but not inside it. Copy the report and send it to me.';
+    else if (fixed === 'https') verdict = 'Fixed: this station also broadcasts on https, which this browser accepts. Groovy now uses the https address. Try playing again.';
     else if (isHttp) verdict = 'This station only has a plain http address, which this browser does not play on an https page. Look for an https address of the station (for example with the station search in Settings), or send me the report.';
     else if (net.error) verdict = 'The server could not be reached from this device (' + net.error + '). The address may be out of date, or the server down.';
     else if (net.status >= 400) verdict = 'The server refuses the stream (HTTP ' + net.status + '). The address may be out of date, or limited to some regions or apps.';
@@ -2577,7 +2577,7 @@ ${items}
     };
     menu.querySelector('#ar-share-show').onclick = () => shareShow(feed);
     menu.querySelector('#ar-remove-show').onclick = () => {
-      if (confirm('Remove \u201C' + feed.title + '\u201D and its episodes from Aerial?')) removeFeed(feed.id);
+      if (confirm('Remove \u201C' + feed.title + '\u201D and its episodes from Groovy?')) removeFeed(feed.id);
     };
     listEl.appendChild(menu);
 
@@ -3394,7 +3394,7 @@ ${items}
     listEl.appendChild(group.body);
     const status = el(`
       <div class="ar-settings-section">
-        <div class="ar-settings-label">Aerial helper (Tampermonkey)</div>
+        <div class="ar-settings-label">Helper (“Groovy” in Tampermonkey)</div>
         <div class="ar-lite-note ar-helper-status"></div>
       </div>`);
     status.querySelector('.ar-helper-status').innerHTML = helper.version
@@ -3409,7 +3409,7 @@ ${items}
           <input id="ar-proxy-input" placeholder="https://your-proxy.workers.dev/?url=" spellcheck="false">
           <button class="ar-btn" id="ar-proxy-save">Save</button>
         </div>
-        <div class="ar-lite-note">The address of your own proxy; Aerial adds the requested address to its end. Steps: <a href="proxy.html" target="_blank" rel="noopener" style="color:var(--ar-brand);">setting up a free proxy</a>.</div>
+        <div class="ar-lite-note">The address of your own proxy; Groovy adds the requested address to its end. Steps: <a href="proxy.html" target="_blank" rel="noopener" style="color:var(--ar-brand);">setting up a free proxy</a>.</div>
       </div>`);
     const input = proxy.querySelector('#ar-proxy-input');
     input.value = state.proxy;
@@ -3578,7 +3578,7 @@ ${items}
   }
 
   function ensurePageChrome() {
-    document.title = 'Aerial';
+    document.title = 'Groovy';
     // If the page already declares an icon, leave it alone: replacing it is what made the tab icon vanish
     // after clearing browser data (the browser could no longer fall back to a cached copy of the original).
     if (document.querySelector('link[rel~="icon"][href]')) return;
@@ -3660,7 +3660,7 @@ ${items}
     if (!root) { updateWaiting = true; return; }
     updateWaiting = false;
     if (document.getElementById('ar-update')) return;
-    const note = el('<div id="ar-update" class="ar-update">Aerial was updated <button class="ar-btn">Reload</button></div>');
+    const note = el('<div id="ar-update" class="ar-update">Groovy was updated <button class="ar-btn">Reload</button></div>');
     note.querySelector('button').onclick = () => { saveProgressNow(true); flushWrites(true).then(() => location.reload()); };
     root.appendChild(note);
   }
@@ -3794,7 +3794,7 @@ ${items}
       const msg = (err && err.stack) ? err.stack : String(err);
       const banner = document.createElement('div');
       banner.style.cssText = 'background:#3a0d0d;color:#fff;padding:14px;font-family:monospace;font-size:11px;white-space:pre-wrap;word-break:break-word;position:relative;z-index:999;';
-      banner.textContent = 'Aerial hit an error:\n' + msg;
+      banner.textContent = 'Groovy hit an error:\n' + msg;
       document.body.insertBefore(banner, document.body.firstChild);
     } catch (e) { /* nothing more we can do */ }
   }
