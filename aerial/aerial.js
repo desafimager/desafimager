@@ -5,7 +5,7 @@
 
 (function () {
   'use strict';
-  const AERIAL_VERSION = '1.8.0';
+  const AERIAL_VERSION = '1.9.0';
 
   /* ---------- storage: this page's IndexedDB ('aerial' database, one record per saved value) ---------- */
   // Every saved value (the list of shows, each show's episodes, positions, settings) is its own record, so
