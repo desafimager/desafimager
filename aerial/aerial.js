@@ -5,7 +5,7 @@
 
 (function () {
   'use strict';
-  const AERIAL_VERSION = '1.5.0';
+  const AERIAL_VERSION = '1.6.0';
 
   /* ---------- storage: this page's IndexedDB ('aerial' database, one record per saved value) ---------- */
   // Every saved value (the list of shows, each show's episodes, positions, settings) is its own record, so
@@ -1202,6 +1202,7 @@ ${items}
     stopSkipCountdown();
     resetReconnect();
     wantRadio = (kind === 'radio');
+    radioHadSound = false;
     playErrorShownFor = null;
     const showOfEp = kind === 'podcast' ? state.feeds.find((f) => f.id === feedId) : null;
     setNoReferrer(!!(showOfEp && showOfEp.noReferrer));
@@ -1239,7 +1240,7 @@ ${items}
       const needsFreshConnection = state.reconnectFailed || !!audio.error;
       resetReconnect();
       wantRadio = true;
-      if (needsFreshConnection) audio.src = state.nowPlaying.url;
+      if (needsFreshConnection) { audio.src = state.nowPlaying.url; radioHadSound = false; }
       setBuffering(true);
       applyStationSkipStart(state.nowPlaying.url);
       startNowPlayingMeta(state.nowPlaying.url);
@@ -1645,11 +1646,11 @@ ${items}
 
   // Can this browser's own player start a live stream? (A separate, silent player; it really starts the
   // stream, because some servers send nothing useful until playback begins.)
-  function probeStream(url, noReferrer) {
+  function probeStream(url, noReferrer, AudioIn) {
     return new Promise((resolve) => {
       const wasOn = !!(noReferrerMeta && noReferrerMeta.content === 'no-referrer');
       if (noReferrer) setNoReferrer(true);
-      const a = new Audio();
+      const a = new (AudioIn || Audio)();
       a.muted = true;
       a.preload = 'auto';
       let timer = null;
@@ -1667,6 +1668,23 @@ ${items}
       a.onerror = () => end({ ok: false, code: a.error && a.error.code, text: mediaErrorText(a.error) });
       a.src = url;
       a.play().catch((e) => { if (e && e.name !== 'AbortError') end({ ok: false, text: 'play() refused: ' + e.name + ' ' + (e.message || '') }); });
+    });
+  }
+
+  // A player in an empty page outside Aerial's folder: the offline cache (service worker) has no say there.
+  function playerOutsideCache() {
+    return new Promise((resolve) => {
+      const f = document.createElement('iframe');
+      f.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden;';
+      f.setAttribute('aria-hidden', 'true');
+      const t = setTimeout(() => resolve(null), 10000);
+      f.onload = () => {
+        clearTimeout(t);
+        try { resolve({ Audio: f.contentWindow.Audio, controlled: !!f.contentWindow.navigator.serviceWorker.controller, done: () => f.remove() }); }
+        catch (e) { resolve(null); }
+      };
+      f.src = new URL('../blank.html', location.href).href;
+      document.body.appendChild(f);
     });
   }
 
@@ -1715,6 +1733,16 @@ ${items}
     }
     const browser = await probeStream(url, false);
     add('This browser’s player: ' + (browser.ok ? 'plays it' : browser.text));
+    let outside = null;
+    if (!browser.ok && navigator.serviceWorker && navigator.serviceWorker.controller) {
+      const o = await playerOutsideCache();
+      if (!o) add('Outside the offline cache: could not open the test page');
+      else {
+        outside = await probeStream(url, false, o.Audio);
+        o.done();
+        add('Outside the offline cache' + (o.controlled ? ' (still under it!)' : '') + ': ' + (outside.ok ? 'plays it' : outside.text));
+      }
+    }
 
     let fixed = false;
     if (!browser.ok && isHttp) {
@@ -1741,6 +1769,7 @@ ${items}
     let verdict;
     const sniffed = net.bytes ? sniff(net.bytes) : '';
     if (browser.ok) verdict = 'This station plays in this browser right now. If it stays on Buffering in Aerial, copy the report and send it to me.';
+    else if (outside && outside.ok) verdict = 'Found it: the stream plays from a page outside Aerial\u2019s offline cache, but not inside it. Copy the report and send it to me.';
     else if (fixed === 'https') verdict = 'Fixed: this station also broadcasts on https, which this browser accepts. Aerial now uses the https address. Try playing again.';
     else if (isHttp) verdict = 'This station only has a plain http address, which this browser does not play on an https page. Look for an https address of the station (for example with the station search in Settings), or send me the report.';
     else if (net.error) verdict = 'The server could not be reached from this device (' + net.error + '). The address may be out of date, or the server down.';
@@ -1759,6 +1788,36 @@ ${items}
   }
 
   /* ---------- radio: auto-reconnect + backup streams ---------- */
+  // A station refused outright (bad address, certificate, format) before any sound since it was started:
+  // once the backup stream (if any) failed too, say so instead of retrying behind "Buffering".
+  let radioHadSound = false;
+  function radioRefused() {
+    const np = state.nowPlaying;
+    if (radioHadSound || !audio.error || audio.error.code !== 4 || !np || np.kind !== 'radio') return false;
+    const urls = radioStreamUrls(np.url);
+    const i = urls.indexOf(audio.src);
+    if (i >= 0 && i < urls.length - 1) { audio.src = urls[i + 1]; audio.play().catch(() => {}); return true; }
+    wantRadio = false;
+    resetReconnect();
+    setBuffering(false);
+    stopSkipCountdown();
+    syncPlaybackUI();
+    if (document.hidden) return true;
+    const st = state.radios.find((r) => r.url === np.url);
+    const box = document.createElement('div');
+    box.appendChild(el('<div class="ar-sheet-title">Can\u2019t play this station</div>'));
+    const msg = el('<div class="ar-sheet-empty"></div>');
+    msg.textContent = 'The browser refused the stream (' + mediaErrorText(audio.error) + '). \u201CCheck this station\u201D finds out why.';
+    box.appendChild(msg);
+    if (st) {
+      const btn = el('<button class="ar-btn" style="width:100%;margin-top:10px;">Check this station</button>');
+      btn.onclick = () => checkStation(st);
+      box.appendChild(btn);
+    }
+    openSheet(box);
+    return true;
+  }
+
   // wantRadio = "the listener expects live audio right now". It turns off on any pause
   // (by the user, for example), so we only ever reconnect streams that dropped on their own.
   let wantRadio = false;
@@ -1814,6 +1873,7 @@ ${items}
   }
 
   audio.addEventListener('error', () => {
+    if (wantRadio && radioRefused()) return;
     if (wantRadio) { scheduleReconnect(); return; }
     const np = state.nowPlaying;
     if (!np || np.kind !== 'podcast' || !audio.error || audio.error.code === 1) return; // 1 = stopped on purpose
@@ -1850,6 +1910,7 @@ ${items}
   });
   audio.addEventListener('playing', () => {
     setBuffering(false);
+    if (state.nowPlaying && state.nowPlaying.kind === 'radio') radioHadSound = true;
     if (state.nowPlaying && state.nowPlaying.kind === 'radio') resetReconnect(); // audio is flowing again: forget earlier failures
   });
 

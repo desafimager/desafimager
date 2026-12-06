@@ -2,7 +2,9 @@
 // - The app files (page, aerial.js, manifest) are kept on the device: Aerial opens without the network
 //   and opens fast. Each start also fetches them fresh in the background; when something changed, the page
 //   is told and shows "Aerial was updated · Reload".
-// - Nothing else is touched: feeds, covers and audio go to the network as usual.
+// - Nothing else is touched: feeds, covers and audio go to the network as usual. Audio (and video) do not
+//   even pass by this worker: browsers that can be told so (Chromium 123+) send them straight to the network.
+//   A live radio stream never ends, and Edge on Android was seen to wait forever on one routed past here.
 'use strict';
 const CACHE = 'aerial-app-v1';
 const FILES = ['./', 'aerial.js', 'manifest.json'];
@@ -14,6 +16,11 @@ const keyFor = (url) => {
 };
 
 self.addEventListener('install', (e) => {
+  if (e.addRoutes) { // each on its own, so that a rule an older browser does not know cannot undo the other
+    for (const dest of ['audio', 'video']) {
+      try { e.waitUntil(e.addRoutes([{ condition: { requestDestination: dest }, source: 'network' }]).catch(() => {})); } catch (x) { /* not supported */ }
+    }
+  }
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'no-cache' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
