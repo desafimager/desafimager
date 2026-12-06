@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Aerial – your own proxy</title>
+<title>Groovy – your own proxy</title>
 <meta name="theme-color" content="#0b0b0d">
 <style>
   body { margin: 0; padding: 20px 18px 40px; background: #0b0b0d; color: #e8e8ea; font: 15px/1.55 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; max-width: 720px; }
@@ -18,10 +18,10 @@
 </style>
 </head>
 <body>
-<h1>Aerial without the helper: your own proxy</h1>
+<h1>Groovy without the helper: your own proxy</h1>
 <p>Most podcast servers do not let web pages read their feeds and covers. In Tampermonkey (or Violentmonkey) the
-<a href="../aerial.user.js">Aerial helper</a> takes care of that. In a browser without such an add-on (Via, for example),
-Aerial can use a small proxy of your own instead. A free Cloudflare Worker is enough for personal use
+<a href="../aerial.user.js">helper</a> (the “Aerial” script in Tampermonkey) takes care of that. In a browser without such an add-on (Via, for example),
+Groovy can use a small proxy of your own instead. A free Cloudflare Worker is enough for personal use
 (100,000 requests a day).</p>
 
 <h2>Steps</h2>
@@ -30,13 +30,13 @@ Aerial can use a small proxy of your own instead. A free Cloudflare Worker is en
   <li>Open <b>Workers &amp; Pages</b> → <b>Create</b> → <b>Create Worker</b>, name it e.g. <code>aerial-proxy</code>, and press <b>Deploy</b>.</li>
   <li>Press <b>Edit code</b>, replace everything with the code below, and press <b>Deploy</b> again.</li>
   <li>Copy the Worker's address (like <code>https://aerial-proxy.yourname.workers.dev</code>).</li>
-  <li>In Aerial: <b>Settings → Connection → Proxy</b>, enter that address followed by <code>/?url=</code>, for example
+  <li>In Groovy: <b>Settings → Connection → Proxy</b>, enter that address followed by <code>/?url=</code>, for example
     <code>https://aerial-proxy.yourname.workers.dev/?url=</code>, and press <b>Save</b>.</li>
 </ol>
 <p class="muted">The proxy only answers pages from desafimager.github.io (in the browser). It passes requests on as they are and keeps nothing.</p>
 
 <h2>Worker code <button id="copy">Copy</button></h2>
-<pre id="code">// Aerial proxy (Cloudflare Worker): fetches ?url=... and lets the Aerial page read the answer.
+<pre id="code">// Groovy proxy (Cloudflare Worker): fetches ?url=... and lets the Groovy page read the answer.
 const ALLOWED_ORIGIN = 'https://desafimager.github.io';
 const CORS = {
   'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
@@ -50,7 +50,7 @@ export default {
   async fetch(request) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const target = new URL(request.url).searchParams.get('url');
-    if (!target || !/^https?:\/\//i.test(target)) return new Response('Aerial proxy: missing ?url=', { status: 400, headers: CORS });
+    if (!target || !/^https?:\/\//i.test(target)) return new Response('Groovy proxy: missing ?url=', { status: 400, headers: CORS });
     const headers = new Headers();
     for (const h of ['range', 'if-none-match', 'if-modified-since', 'accept']) {
       const v = request.headers.get(h);
@@ -60,7 +60,7 @@ export default {
     try {
       res = await fetch(target, { headers, redirect: 'follow' });
     } catch (e) {
-      return new Response('Aerial proxy: ' + e.message, { status: 502, headers: CORS });
+      return new Response('Groovy proxy: ' + e.message, { status: 502, headers: CORS });
     }
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(CORS)) out.headers.set(k, v);
