@@ -5,7 +5,7 @@
 
 (function () {
   'use strict';
-  const AERIAL_VERSION = '1.7.0';
+  const AERIAL_VERSION = '1.8.0';
 
   /* ---------- storage: this page's IndexedDB ('aerial' database, one record per saved value) ---------- */
   // Every saved value (the list of shows, each show's episodes, positions, settings) is its own record, so
@@ -3173,8 +3173,10 @@ ${items}
     setText(elElapsed, formatTime(cur));
   }
 
-  const ICON_LIBRARY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"></path><rect x="2" y="14" width="5" height="7" rx="2"></rect><rect x="17" y="14" width="5" height="7" rx="2"></rect></svg>';
   const ICON_RADIO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 16.1C3.7 14.9 3 13.5 3 12c0-1.5.7-2.9 1.9-4.1"></path><path d="M7.8 13.2a2.8 2.8 0 0 1 0-2.4"></path><circle cx="12" cy="12" r="1.5"></circle><path d="M16.2 8.1c1.2 1.2 1.9 2.6 1.9 3.9s-.7 2.7-1.9 3.9"></path><path d="M19.1 5.2C21 7.1 22 9.5 22 12s-1 4.9-2.9 6.8"></path></svg>';
+  // Tab icons: headphones with a G (Podcasts) and a G sending out waves (Radio), matching the Groovy icons
+  const ICON_TAB_PODCASTS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13v-1a8 8 0 0 1 16 0v1"></path><rect x="1.6" y="13" width="4.2" height="8" rx="1.8"></rect><rect x="18.2" y="13" width="4.2" height="8" rx="1.8"></rect><path d="M14.09 13.72A3.4 3.4 0 1 0 15.40 16.40H12.40"></path></svg>';
+  const ICON_TAB_RADIO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.6 9.7A6.2 6.2 0 1 0 16.5 14.3H11.4"></path><path d="M15.6 5.4a4.2 4.2 0 0 1 3 3"></path><path d="M16.4 1.9a7.6 7.6 0 0 1 5.7 5.7"></path></svg>';
   const ICON_SETTINGS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>';
   const ICON_VIEW_LIST = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="18" x2="20" y2="18"></line></svg>';
   const ICON_VIEW_SMALL_GRID = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="4" height="4"></rect><rect x="10" y="3" width="4" height="4"></rect><rect x="17" y="3" width="4" height="4"></rect><rect x="3" y="10" width="4" height="4"></rect><rect x="10" y="10" width="4" height="4"></rect><rect x="17" y="10" width="4" height="4"></rect><rect x="3" y="17" width="4" height="4"></rect><rect x="10" y="17" width="4" height="4"></rect><rect x="17" y="17" width="4" height="4"></rect></svg>';
@@ -3188,7 +3190,7 @@ ${items}
     const tabsEl = document.getElementById('ar-tabs');
     tabsEl.innerHTML = '';
     const anyNewPodcasts = state.feeds.some((f) => f.hasNew);
-    [['podcasts', ICON_LIBRARY, anyNewPodcasts], ['radios', ICON_RADIO, false], ['settings', ICON_SETTINGS, false]].forEach(([key, icon, showBadge]) => {
+    [['podcasts', ICON_TAB_PODCASTS, anyNewPodcasts], ['radios', ICON_TAB_RADIO, false], ['settings', ICON_SETTINGS, false]].forEach(([key, icon, showBadge]) => {
       const tab = el(`<div class="ar-tab${state.tab === key ? ' active' : ''}">${icon}${showBadge ? '<span class="ar-new-badge"></span>' : ''}</div>`);
       tab.onclick = () => { state.tab = key; state.openFeedId = null; renderTabs(); render(); };
       tabsEl.appendChild(tab);
