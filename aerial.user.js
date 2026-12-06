@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Aerial
 // @namespace    aerial-app
-// @version      1.0.0
+// @version      1.1.0
 // @description  Helper for the Aerial web page: loads podcast feeds, covers and radio info that servers do not let web pages read, and hands the library of the old Aerial userscript over to the page.
 // @match        https://desafimager.github.io/desafimager/aerial/*
 // @grant        GM_xmlhttpRequest
@@ -24,7 +24,7 @@
    and its saved data stays readable. The page and the helper talk through window.postMessage. */
 (function () {
   'use strict';
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const ORIGIN = location.origin;
   const isOld = (k) => /^aerial_/.test(k);
   const later = (v) => (v && typeof v.then === 'function' ? v : Promise.resolve(v)); // GM_* may be sync or async
@@ -57,8 +57,10 @@
     if (msg.probe) {
       // "Check this episode": a server that ignores the requested range would send the whole (often
       // 100 MB+) file, so stop as soon as the headers say so.
+      // A live radio stream has no length at all and never ends: stop on those too.
       details.onreadystatechange = (res) => {
-        if (res.readyState >= 2 && res.status === 200 && +((/^content-length:\s*(\d+)/im.exec(res.responseHeaders || '') || [])[1] || 0) > 2e6) {
+        const len = (/^content-length:\s*(\d+)/im.exec(res.responseHeaders || '') || [])[1];
+        if (res.readyState >= 2 && res.status === 200 && (len === undefined || +len > 2e6) && !/^content-type:.*(mpegurl|xml|json|html|text)/im.test(res.responseHeaders || '')) {
           finish({ status: 200, finalUrl: res.finalUrl || msg.url, responseHeaders: res.responseHeaders || '', wholeFile: true }, null);
           try { req && req.abort(); } catch (e) { /* ignore */ }
         }

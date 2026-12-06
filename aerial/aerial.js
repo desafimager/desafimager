@@ -5,7 +5,7 @@
 
 (function () {
   'use strict';
-  const AERIAL_VERSION = '1.4.0';
+  const AERIAL_VERSION = '1.5.0';
 
   /* ---------- storage: this page's IndexedDB ('aerial' database, one record per saved value) ---------- */
   // Every saved value (the list of shows, each show's episodes, positions, settings) is its own record, so
@@ -303,7 +303,9 @@
         finalUrl: viaProxy ? (res.headers.get('x-final-url') || originalUrl) : res.url,
         responseHeaders: [...res.headers].map(([k, v]) => k + ': ' + v).join('\r\n'),
       };
-      if (probe && res.status === 200 && +res.headers.get('content-length') > 2e6) { out.wholeFile = true; ctl.abort(); return out; }
+      // a check needs only the start: stop on a whole big file, and on a live stream (no length, never ends)
+      const len = res.headers.get('content-length');
+      if (probe && res.status === 200 && (len === null || +len > 2e6) && !/mpegurl|xml|json|html|text/i.test(res.headers.get('content-type') || '')) { out.wholeFile = true; ctl.abort(); return out; }
       if (responseType === 'blob') out.response = await res.blob();
       else if (responseType === 'arraybuffer') out.response = await res.arrayBuffer();
       else out.responseText = await res.text();
@@ -1641,6 +1643,121 @@ ${items}
     box.appendChild(copy);
   }
 
+  // Can this browser's own player start a live stream? (A separate, silent player; it really starts the
+  // stream, because some servers send nothing useful until playback begins.)
+  function probeStream(url, noReferrer) {
+    return new Promise((resolve) => {
+      const wasOn = !!(noReferrerMeta && noReferrerMeta.content === 'no-referrer');
+      if (noReferrer) setNoReferrer(true);
+      const a = new Audio();
+      a.muted = true;
+      a.preload = 'auto';
+      let timer = null;
+      const end = (r) => {
+        clearTimeout(timer);
+        a.onplaying = a.ontimeupdate = a.onerror = null;
+        a.pause();
+        a.removeAttribute('src');
+        try { a.load(); } catch (e) { /* ignore */ }
+        if (noReferrer && !wasOn) setNoReferrer(false);
+        resolve(r);
+      };
+      timer = setTimeout(() => end({ ok: false, text: 'no sound within 15 seconds (' + mediaStateText(a) + ')' }), 15000);
+      a.ontimeupdate = () => { if (a.currentTime > 0.5) end({ ok: true }); };
+      a.onerror = () => end({ ok: false, code: a.error && a.error.code, text: mediaErrorText(a.error) });
+      a.src = url;
+      a.play().catch((e) => { if (e && e.name !== 'AbortError') end({ ok: false, text: 'play() refused: ' + e.name + ' ' + (e.message || '') }); });
+    });
+  }
+
+  function mediaStateText(a) {
+    const ns = ['empty', 'idle', 'loading', 'no source'][a.networkState] || a.networkState;
+    const rs = ['nothing', 'metadata', 'current frame', 'future data', 'enough data'][a.readyState] || a.readyState;
+    let buf = 0;
+    try { if (a.buffered.length) buf = a.buffered.end(a.buffered.length - 1); } catch (e) { /* ignore */ }
+    return 'network: ' + ns + ', ready: ' + rs + ', buffered: ' + buf.toFixed(1) + ' s, position: ' + (a.currentTime || 0).toFixed(1) + ' s' + (a.error ? ', error: ' + mediaErrorText(a.error) : '');
+  }
+
+  async function checkStation(r) {
+    const box = document.createElement('div');
+    box.appendChild(el('<div class="ar-sheet-title">Check this station</div>'));
+    const verdictEl = el('<div class="ar-check-verdict">Checking… (up to a minute)</div>');
+    const detailsEl = el('<pre class="ar-check-details"></pre>');
+    box.appendChild(verdictEl);
+    box.appendChild(detailsEl);
+    openSheet(box);
+    const lines = [];
+    const add = (t) => { lines.push(t); detailsEl.textContent = lines.join('\n'); };
+    const host = (u) => { try { return new URL(u).host; } catch (e) { return '?'; } };
+    const url = r.url;
+    const isHttp = /^http:/i.test(url);
+    const isHls = /\.m3u8(\?|$)/i.test(url);
+    add('Station: ' + r.name);
+    add('Address: ' + url);
+    if (r.altUrls && r.altUrls.length) add('Backup: ' + r.altUrls.join(', '));
+    add('Aerial ' + AERIAL_VERSION + ', helper: ' + (helper.version ? helper.version : 'not found'));
+    add('Device: ' + navigator.userAgent);
+    if (isHttp) add('Note: plain http address; Aerial runs on https, where browsers block it or try https instead');
+    if (isHls) add('HLS stream (.m3u8); this browser says it can play HLS: ' + (audio.canPlayType('application/vnd.apple.mpegurl') || 'no'));
+    if (r.skipStart) add('Skip start: ' + r.skipStart + ' s');
+    const np = state.nowPlaying;
+    if (np && np.kind === 'radio' && radioStreamUrls(url).includes(np.url)) {
+      add('Main player: ' + (audio.paused ? 'paused' : 'playing') + ', ' + mediaStateText(audio) + (state.buffering ? ', shows Buffering' : ''));
+    }
+
+    const net = await probeServer(url);
+    if (net.error) add('Server: ' + net.error);
+    else {
+      add('Server: HTTP ' + net.status + (net.wholeFile ? ' (live stream or long file; stopped after the start)' : ''));
+      if (net.finalUrl && net.finalUrl !== url) add('Redirected to: ' + host(net.finalUrl) + ' – ' + net.finalUrl);
+      add('Type: ' + (headerValue(net.headers, 'content-type') || '?') + (headerValue(net.headers, 'icy-name') ? ', name: ' + headerValue(net.headers, 'icy-name') : ''));
+      if (net.bytes) add('Starts with: ' + sniff(net.bytes));
+    }
+    const browser = await probeStream(url, false);
+    add('This browser’s player: ' + (browser.ok ? 'plays it' : browser.text));
+
+    let fixed = false;
+    if (!browser.ok && isHttp) {
+      const httpsUrl = url.replace(/^http:/i, 'https:');
+      const sec = await probeStream(httpsUrl, false);
+      add('Same address with https: ' + (sec.ok ? 'plays it' : sec.text));
+      if (sec.ok) {
+        const old = r.url;
+        r.url = httpsUrl;
+        saveRadios();
+        if (np && np.kind === 'radio' && np.url === old) { np.url = httpsUrl; storeSet('aerial_now_playing', np); }
+        fixed = 'https';
+      }
+    }
+    if (!browser.ok && !fixed && net.finalUrl && net.finalUrl !== url && !net.error && net.status < 400) {
+      const direct = await probeStream(net.finalUrl, false);
+      add('Playing from the address it leads to: ' + (direct.ok ? 'plays it' : direct.text));
+    }
+    if (!browser.ok && !fixed) {
+      const nr = await probeStream(url, true);
+      add('Without telling the server which page asks: ' + (nr.ok ? 'plays it' : nr.text));
+    }
+
+    let verdict;
+    const sniffed = net.bytes ? sniff(net.bytes) : '';
+    if (browser.ok) verdict = 'This station plays in this browser right now. If it stays on Buffering in Aerial, copy the report and send it to me.';
+    else if (fixed === 'https') verdict = 'Fixed: this station also broadcasts on https, which this browser accepts. Aerial now uses the https address. Try playing again.';
+    else if (isHttp) verdict = 'This station only has a plain http address, which this browser does not play on an https page. Look for an https address of the station (for example with the station search in Settings), or send me the report.';
+    else if (net.error) verdict = 'The server could not be reached from this device (' + net.error + '). The address may be out of date, or the server down.';
+    else if (net.status >= 400) verdict = 'The server refuses the stream (HTTP ' + net.status + '). The address may be out of date, or limited to some regions or apps.';
+    else if (/web page/.test(sniffed)) verdict = 'The server sends a web page instead of audio, so there is nothing to play at this address.';
+    else verdict = 'The server answers, but this browser’s player does not start it (' + browser.text + '). Copy the report and send it to me.';
+    verdictEl.textContent = verdict;
+    const copy = el('<button class="ar-btn" style="width:100%;margin-top:10px;">Copy report</button>');
+    copy.onclick = () => {
+      const text = verdict + '\n\n' + lines.join('\n');
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => { copy.textContent = 'Copied ✓'; }).catch(() => alert(text));
+      else alert(text);
+    };
+    box.appendChild(copy);
+    if (fixed) render();
+  }
+
   /* ---------- radio: auto-reconnect + backup streams ---------- */
   // wantRadio = "the listener expects live audio right now". It turns off on any pause
   // (by the user, for example), so we only ever reconnect streams that dropped on their own.
@@ -2631,6 +2748,7 @@ ${items}
             <button class="ar-menu-item" data-act="fav">${r.fav ? 'Remove from favorites' : 'Add to favorites'}</button>
             <button class="ar-menu-item" data-act="alt">${(r.altUrls && r.altUrls.length) ? 'Change backup stream' : 'Add backup stream'}</button>
             <button class="ar-menu-item" data-act="cover">${r.artwork ? 'Change cover' : 'Add cover'}</button>
+            <button class="ar-menu-item" data-act="check">Check this station</button>
             <button class="ar-menu-item ar-menu-item-danger" data-act="remove">Remove station</button>
           </div>
         </div>`);
@@ -2658,6 +2776,7 @@ ${items}
             cacheStationArtwork(r).catch(() => {});
           }
         };
+        act('check').onclick = () => { menuPanel.style.display = 'none'; checkStation(r); };
         act('fav').onclick = () => {
           r.fav = !r.fav;
           saveRadios();
