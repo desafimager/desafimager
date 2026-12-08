@@ -5,7 +5,7 @@
 
 (function () {
   'use strict';
-  const AERIAL_VERSION = '1.9.0';
+  const AERIAL_VERSION = '1.10.0';
 
   /* ---------- storage: this page's IndexedDB ('aerial' database, one record per saved value) ---------- */
   // Every saved value (the list of shows, each show's episodes, positions, settings) is its own record, so
@@ -1135,8 +1135,21 @@ ${items}
       else if (left > 0) text = 'Skipping intro… ' + left + 's';
       else text = state.stationNowPlayingText || '';
     }
-    setText(elBuffering, text);
+    // The station's current track scrolls when it is too long (like long titles); status messages stay still.
+    const isTrack = !!text && text === state.stationNowPlayingText;
+    const key = (isTrack ? 't:' : 's:') + text;
+    if (elBuffering.dataset.shown === key) return;
+    elBuffering.dataset.shown = key;
     elBuffering.style.display = text ? 'block' : 'none';
+    let track = elBuffering.querySelector('.ar-status-track');
+    if (!track) {
+      elBuffering.textContent = '';
+      track = document.createElement('div');
+      track.className = 'ar-title-marquee-track ar-status-track';
+      elBuffering.appendChild(track);
+    }
+    if (isTrack) setupMarquee(track, elBuffering, text);
+    else { track.classList.remove('ar-marquee-active'); track.textContent = text; }
   }
 
   function setBuffering(v) {
@@ -2142,6 +2155,8 @@ ${items}
       .ar-title-marquee-wrap { flex:1; overflow:hidden; white-space:nowrap; min-width:0; }
       .ar-title-marquee-track { display:inline-flex; font-size:13px; color:var(--ar-text); }
       .ar-buffering-label { font-size:11px; color:var(--ar-text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .ar-buffering-label .ar-status-track { display:block; font-size:inherit; color:inherit; overflow:hidden; text-overflow:ellipsis; }
+      .ar-buffering-label .ar-status-track.ar-marquee-active { display:inline-flex; overflow:visible; }
       .ar-title-marquee-track span { white-space:nowrap; }
       @keyframes ar-marquee { from { transform:translateX(0); } to { transform:translateX(var(--ar-marquee-distance, -100px)); } }
       .ar-title-marquee-track.ar-marquee-active { animation-name:ar-marquee; animation-timing-function:linear; animation-iteration-count:infinite; }
